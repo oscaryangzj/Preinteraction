@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.idea/
+output/
+Dataset_Preinteraction/
+Dataset_Synthetic/
+.DS_Store

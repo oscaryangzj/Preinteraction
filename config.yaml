@@ -1,0 +1,74 @@
+project:
+  seed: 42
+  data_dir: Dataset_Preinteraction
+  output_dir: output
+
+sensor:
+  screen_width: 1216
+  screen_height: 2688
+  tpd_rows: 40
+  tpd_cols: 18
+  tpd_total: 720
+  tpd_noise: 30
+  target_row: 0.15
+  target_col: 0.25
+
+data:
+  csv_name: fused_native_events.csv
+  sample_rate_hz: 67
+  window_frames: 15
+  horizons_ms: [100, 150, 200]
+  stride_ms: 30
+  label_tolerance_ms: 30
+  label_peak_threshold: 300
+  imu_max_age_ms: 40
+  tpd_max_age_ms: 40
+  split:
+    train: ["001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014"]
+    val: ["015", "016", "017"]
+    test: ["018", "019", "020"]
+
+models:
+  names: [b1_imu, b2_tpd, b4_late_fusion]
+
+  # B1：仅 IMU
+  b1_imu:
+    channels: [32, 64, 64]
+    dilations: [1, 2, 4]
+    kernel_size: 3
+    gru_hidden: 64
+    dropout: 0.1
+    epochs: 50
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 8
+
+  # B2：仅 TPD，逐帧 2D-CNN + 单向 GRU
+  b2_tpd:
+    channels: [32, 64, 64]
+    dilations: [1, 2, 4]
+    kernel_size: 3
+    gru_hidden: 64
+    dropout: 0.1
+    epochs: 50
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 8
+
+  # B4：IMU 与 TPD 分别经过 CRNN，在 GRU 末态拼接后交给 MLP
+  b4_late_fusion:
+    channels: [32, 64, 64]
+    dilations: [1, 2, 4]
+    kernel_size: 3
+    gru_hidden: 64
+    dropout: 0.1
+    epochs: 50
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 8
+
+train:
+  device: auto
