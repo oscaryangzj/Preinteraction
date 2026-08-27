@@ -6,8 +6,21 @@ import torch
 import matplotlib.pyplot as plt
 
 from src.config import load_config
-from src.data_loader import Session, is_right_bottom, load_subject, tpd_columns
-from src.dataset import Samples, _label, build_samples, normalize
+from src.data_loader import (
+    Session,
+    is_right_bottom,
+    is_right_bottom_xy,
+    load_subject,
+    tpd_columns,
+)
+from src.dataset import (
+    Samples,
+    TouchAnchor,
+    build_samples,
+    build_touch_anchors,
+    normalize,
+    split_touch_anchors,
+)
 from src.evaluation import best_threshold, binary_metrics
 from src.imu_utils import align_window
 from src.models import NAMES, build_model
@@ -19,25 +32,35 @@ from viz_data.viz_samples import SampleBrowser
 def _cfg():
     data = SimpleNamespace(
         sample_rate_hz=67, window_frames=15, imu_max_age_ms=40,
-        tpd_max_age_ms=40, label_tolerance_ms=30,
-        label_peak_threshold=300, horizons_ms=(100, 200), stride_ms=30,
+        tpd_max_age_ms=40, horizons_ms=(100, 150, 200),
+        min_touch_down_interval_ms=500,
+        split=SimpleNamespace(train=.7, val=.15, test=.15),
     )
     model = dict(
         channels=(4, 4, 4), dilations=(1, 2, 4), kernel_size=3,
         gru_hidden=4, dropout=0.0,
     )
     models = SimpleNamespace(**{name: SimpleNamespace(**model) for name in NAMES})
-    return SimpleNamespace(sensor=load_config().sensor, data=data, models=models)
+    return SimpleNamespace(
+        project=SimpleNamespace(seed=42), sensor=load_config().sensor,
+        data=data, models=models,
+    )
 
 
 def _session():
     sensor = _cfg().sensor
-    imu_t = np.arange(0, 1001, 10, dtype=float)
-    tpd_t = np.arange(0, 1001, 15, dtype=float)
+    imu_t = np.arange(0, 3001, 10, dtype=float)
+    tpd_t = np.arange(0, 3001, 15, dtype=float)
     acc = np.stack([imu_t, imu_t + 1, imu_t + 2], axis=1).astype(np.float32)
     gyro = -acc
     tpd = np.zeros((len(tpd_t), sensor.tpd_total), np.float32)
-    return Session("001", "s", imu_t, acc, imu_t, gyro, tpd_t, tpd)
+    touch_t = np.array([1000, 1300, 1600, 2200, 2800], dtype=float)
+    touch_xy = np.array([
+        [100, 100], [1100, 2500], [100, 100], [1100, 2500], [100, 100],
+    ], np.float32)
+    return Session(
+        "001", "s", imu_t, acc, imu_t, gyro, tpd_t, tpd, touch_t, touch_xy
+    )
 
 
 def test_causal_window_and_noise_floor():
@@ -60,13 +83,10 @@ def test_causal_window_and_noise_floor():
     assert np.all(before.tpd[:, 1] == np.float32(cfg.sensor.tpd_noise + 0.1))
 
 
-def test_future_tpd_label():
-    session = _session(); cfg = _cfg()
-    index = np.argmin(abs(session.tpd_t - 600))
-    session.tpd[index, cfg.sensor.tpd_total - 1] = 500
-    assert _label(session, 600, cfg) == 1
-    session.tpd[index] = 0; session.tpd[index, 0] = 500
-    assert _label(session, 600, cfg) == 0
+def test_real_touch_coordinate_label():
+    cfg = _cfg()
+    assert is_right_bottom_xy(1100, 2500, cfg.sensor)
+    assert not is_right_bottom_xy(100, 100, cfg.sensor)
     assert is_right_bottom(cfg.sensor.tpd_total - 1, cfg.sensor)
     assert not is_right_bottom(0, cfg.sensor)
 
@@ -78,6 +98,7 @@ def test_csv_loader(tmp_path):
         {"event_type": "acc", "source_timestamp_ms": 0, "x": 1, "y": 2, "z": 3},
         {"event_type": "gyro", "source_timestamp_ms": 0, "x": 4, "y": 5, "z": 6},
         {"event_type": "tpd", "source_timestamp_ms": 0, **{name: 0 for name in columns}},
+        {"event_type": "touch", "source_timestamp_ms": 500, "touch_phase": "down", "touch_x": 1100, "touch_y": 2500},
     ]
     path = tmp_path / "fused_native_events.csv"
     pd.DataFrame(rows).to_csv(path, index=False)
@@ -85,6 +106,8 @@ def test_csv_loader(tmp_path):
     assert len(sessions) == 1 and sessions[0].tpd.shape == (1, cfg.sensor.tpd_total)
     np.testing.assert_array_equal(sessions[0].acc[0], [1, 2, 3])
     np.testing.assert_array_equal(sessions[0].gyro[0], [4, 5, 6])
+    np.testing.assert_array_equal(sessions[0].touch_down_t, [500])
+    np.testing.assert_array_equal(sessions[0].touch_down_xy[0], [1100, 2500])
 
 
 def test_collection_run_groups_sparse_session_ids(tmp_path):
@@ -94,6 +117,7 @@ def test_collection_run_groups_sparse_session_ids(tmp_path):
         {**common, "session_id": "imu-session", "event_type": "acc", "source_timestamp_ms": 0, "x": 1, "y": 2, "z": 3},
         {**common, "session_id": "imu-session", "event_type": "gyro", "source_timestamp_ms": 0, "x": 4, "y": 5, "z": 6},
         {**common, "session_id": np.nan, "event_type": "tpd", "source_timestamp_ms": 0, **{name: 0 for name in columns}},
+        {**common, "session_id": "touch-session", "event_type": "touch", "source_timestamp_ms": 500, "touch_phase": "down", "touch_x": 1100, "touch_y": 2500},
     ]
     path = tmp_path / "fused_native_events.csv"
     pd.DataFrame(rows).to_csv(path, index=False)
@@ -109,9 +133,17 @@ def test_metrics_and_validation_threshold():
 
 
 def test_horizons_share_endpoint_grid_and_train_only_normalization():
-    session = _session(); cfg = _cfg(); session.tpd[:, cfg.sensor.tpd_total - 1] = 500
-    h100 = build_samples([session], 100, cfg)
-    assert len(h100) == len(build_samples([session], 200, cfg))
+    session = _session(); cfg = _cfg()
+    # 1300/1600 分别只距前一个原始 down 300ms；不能因 1300 被丢弃而误收 1600。
+    anchors = build_touch_anchors([session], cfg)
+    assert [anchor.down_ms for anchor in anchors] == [1000, 2200, 2800]
+    h100 = build_samples(anchors, 100, cfg)
+    h200 = build_samples(anchors, 200, cfg)
+    assert len(h100) == len(h200) == 3
+    np.testing.assert_array_equal(h100.touch_id, h200.touch_id)
+    np.testing.assert_allclose(h100.endpoint_ms, h100.down_ms - 100)
+    np.testing.assert_allclose(h200.endpoint_ms, h200.down_ms - 200)
+    np.testing.assert_array_equal(h100.y, [0, 1, 0])
     assert h100.tpd.shape[1:] == (
         cfg.data.window_frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols
     )
@@ -128,6 +160,26 @@ def test_horizons_share_endpoint_grid_and_train_only_normalization():
     assert np.allclose(train.imu, 0) and np.all(val.imu > 1e6)
     assert np.count_nonzero(train.tpd) == np.prod(shape)
     assert 1 < train.tpd.max() < 3
+
+
+def test_touch_group_split_is_stratified_disjoint_and_deterministic():
+    session = _session(); cfg = _cfg()
+    anchors = [
+        TouchAnchor(f"touch-{i}", session, 1000 + i * 600, 0, 0, i % 2)
+        for i in range(20)
+    ]
+    first = split_touch_anchors(anchors, cfg)
+    second = split_touch_anchors(anchors, cfg)
+    assert {
+        name: [anchor.touch_id for anchor in values] for name, values in first.items()
+    } == {
+        name: [anchor.touch_id for anchor in values] for name, values in second.items()
+    }
+    ids = [{anchor.touch_id for anchor in first[name]} for name in ("train", "val", "test")]
+    assert not (ids[0] & ids[1] or ids[0] & ids[2] or ids[1] & ids[2])
+    assert set.union(*ids) == {anchor.touch_id for anchor in anchors}
+    for values in first.values():
+        assert {anchor.label for anchor in values} == {0, 1}
 
 
 def test_all_models_and_training():
@@ -161,8 +213,7 @@ def test_causal_convolution_does_not_use_future_steps():
 
 def test_sample_browser(tmp_path):
     session = _session(); cfg = _cfg()
-    session.tpd[:, cfg.sensor.tpd_total - 1] = 500
-    samples = build_samples([session], 100, cfg)
+    samples = build_samples(build_touch_anchors([session], cfg), 100, cfg)
     browser = SampleBrowser(samples, cfg, 100)
     browser.move_frame(1); browser.move_sample(1)
     output = tmp_path / "sample.png"

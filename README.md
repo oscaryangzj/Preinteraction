@@ -1,6 +1,6 @@
 # PreInteraction 二分类实验
 
-目标：左手持机时，仅使用时刻 `t` 及以前的 IMU 与完整 TPD 网格，判断未来明确 TPD 点击是否位于 `sensor.target_row/target_col` 定义的右下目标区域。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
+目标：左手持机时，仅使用真实 `touch/down` 前 100/150/200 ms 及更早的 IMU 与完整 TPD 网格，判断该触点是否位于 `sensor.target_row/target_col` 定义的右下目标区域。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
 
 当前保留两个单模态消融和一个双路后融合实验：
 
@@ -23,7 +23,8 @@ IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 
 必需列：
 
 ```text
-event_type, source_timestamp_ms, x, y, z, tpd_0, ..., tpd_<tpd_total-1>
+event_type, source_timestamp_ms, x, y, z, touch_phase, touch_x, touch_y,
+tpd_0, ..., tpd_<tpd_total-1>
 ```
 
 可选 `session_id` 和 `collection_run_id`。每个 session 单独取窗，不跨 session。
@@ -33,15 +34,19 @@ event_type, source_timestamp_ms, x, y, z, tpd_0, ..., tpd_<tpd_total-1>
 - IMU 约 100 Hz，TPD 约 67 Hz；acc、gyro、TPD 分别 backward-as-of 到同一条 67 Hz 时间轴，再组成严格逐帧对齐的 15 帧双流窗口。
 - 对齐结果保留统一时间轴及三路 source timestamp，保证每个来源时刻都不晚于对应查询时刻。
 - TPD 是 `raw-baseline`，执行 `D<=sensor.tpd_noise → 0`，不再减一次阈值。
-- IMU 只用训练被试拟合各通道 mean/std；TPD 使用训练集非零值的全局 P99 缩放并截断至 `[0,3]`，所有 taxel 共用一个尺度，噪声零值保持为零。
+- IMU 只用训练集拟合各通道 mean/std；TPD 使用训练集非零值的全局 P99 缩放并截断至 `[0,3]`，所有 taxel 共用一个尺度，噪声零值保持为零。
 
-标签规则：
+采样与标签规则：
 
-- 在 `t+h±30 ms` 内找最近 TPD 帧。
-- 峰值 `<300` 的窗口丢弃。
-- argmax taxel 中心位于底部 `target_row` 比例且右侧 `target_col` 比例的区域时为正类，否则为负类。
+- 只使用 `event_type=touch` 且 `touch_phase=down` 的真实触摸事件。
+- 在同一 session 内，当前 down 与前一个原始 down 至少相隔 `min_touch_down_interval_ms=500`。
+- 对每个 down，在 `down-horizon` 结束窗口并向前取 15 帧；所有传感器都严格 backward-as-of，不使用未来帧。
+- 只有能同时构建 100/150/200 ms 三个窗口的 touch 才进入数据集。
+- 直接用真实 `touch_x/touch_y` 判断右下目标区，不再用 TPD 强响应筛样本或生成标签。
+- `001/002/003` 的有效 touch 按 touch ID 和类别分层随机划分为 70%/15%/15%；同一个 touch 的三个 horizon 永远属于同一集合。
+- 随机种子来自 `project.seed`；每次运行把实际划分保存到 `output/touch_split.csv`。
 
-因此当前 Precision/Recall 的条件是“未来存在明确 TPD 响应”。它不是包含无点击背景窗口的在线误触发率。
+因此当前 Precision/Recall 的条件是“未来存在一次合格的真实 touch/down”。负类表示触摸落在其他区域，不是无触摸背景；当前随机划分也不代表对未见过被试者的泛化性能。
 
 ## 运行
 
@@ -66,6 +71,13 @@ python -m viz_data.viz_samples Dataset_Preinteraction/001/fused_native_events.cs
 
 左右方向键切换帧，上下方向键切换样本；也可以使用窗口底部按钮。青色框表示配置定义的右下目标区域。使用 `--output snapshot.png` 可只保存指定画面，不打开交互窗口。
 
+绘制一个 CSV 中的全部真实 touch-down 落点和类别数量：
+
+```bash
+python -m viz_data.viz_touch_points Dataset_Preinteraction/001/fused_native_events.csv \
+  --output touch_down_points.png
+```
+
 仓库不附带真实数据；把实际 CSV 放入上述目录后直接运行即可。
 
 输出：
@@ -73,6 +85,7 @@ python -m viz_data.viz_samples Dataset_Preinteraction/001/fused_native_events.cs
 ```text
 output/
 ├── metrics.csv
+├── touch_split.csv
 ├── checkpoints/<model>_h<h>.pt
 └── figures/
 ```

@@ -14,7 +14,12 @@ matplotlib.use("Agg")
 
 from src.config import load_config
 from src.data_loader import load_subjects
-from src.dataset import make_horizon_data
+from src.dataset import (
+    build_touch_anchors,
+    make_horizon_data,
+    save_touch_split,
+    split_touch_anchors,
+)
 from src.evaluation import save_metrics
 from src.models import NAMES
 from src.train import run_experiment
@@ -39,13 +44,17 @@ def main():
     if unknown:
         raise ValueError(f"config 中没有 horizon: {sorted(unknown)}")
 
-    subjects = tuple(dict.fromkeys((*cfg.data.split.train, *cfg.data.split.val, *cfg.data.split.test)))
-    sessions = load_subjects(cfg.data_dir, subjects, cfg.sensor, cfg.data.csv_name)
+    sessions = load_subjects(cfg.data_dir, cfg.data.subjects, cfg.sensor, cfg.data.csv_name)
     cfg.output_dir.mkdir(parents=True, exist_ok=True)
+    anchors = build_touch_anchors(sessions, cfg)
+    touch_splits = split_touch_anchors(anchors, cfg)
+    save_touch_split(touch_splits, cfg.output_dir / "touch_split.csv")
+    split_counts = " ".join(f"{name}={len(items)}" for name, items in touch_splits.items())
+    print(f"valid touch-downs={len(anchors)}: {split_counts}")
 
     rows = []
     for horizon in horizons:
-        data = make_horizon_data(sessions, horizon, cfg)
+        data = make_horizon_data(touch_splits, horizon, cfg)
         counts = " ".join(f"{k}={len(v)}" for k, v in data.items())
         print(f"h={horizon}: {counts}")
         for name in models:

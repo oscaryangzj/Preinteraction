@@ -12,7 +12,7 @@ from matplotlib.widgets import Button
 
 from src.config import load_config
 from src.data_loader import load_subject
-from src.dataset import build_samples
+from src.dataset import build_samples, build_touch_anchors
 
 
 class SampleBrowser:
@@ -20,7 +20,7 @@ class SampleBrowser:
 
     def __init__(self, samples, cfg, horizon_ms, sample_index=0, frame_index=0):
         if len(samples) == 0:
-            raise ValueError("没有可视化样本，请检查 horizon、标签阈值和数据范围")
+            raise ValueError("没有可视化样本，请检查 touch/down、500ms 间隔和数据范围")
         self.samples = samples
         self.cfg = cfg
         self.horizon_ms = horizon_ms
@@ -146,7 +146,8 @@ def main():
     if not sessions:
         raise ValueError("CSV 中没有满足条件且同时包含 acc、gyro、TPD 的 session")
 
-    samples = build_samples(sessions, horizon, cfg)
+    anchors = build_touch_anchors(sessions, cfg)
+    samples = build_samples(anchors, horizon, cfg)
     browser = SampleBrowser(samples, cfg, horizon, args.sample, args.frame)
     if args.output:
         browser.save(args.output)
