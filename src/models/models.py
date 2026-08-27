@@ -42,13 +42,19 @@ class TpdEncoder(nn.Module):
             nn.Conv2d(1, 16, kernel_size=3, padding=1), nn.ReLU(),
             nn.MaxPool2d(2),
             nn.Conv2d(16, 32, kernel_size=3, padding=1), nn.ReLU(),
-            nn.AdaptiveAvgPool2d(1),
+            nn.AdaptiveAvgPool2d((5, 3)),
         )
-        self.gru = nn.GRU(32, cfg.gru_hidden, batch_first=True)
+        self.frame_projection = nn.Sequential(
+            nn.Flatten(start_dim=1),
+            nn.Linear(32 * 5 * 3, cfg.gru_hidden),
+            nn.ReLU(),
+        )
+        self.gru = nn.GRU(cfg.gru_hidden, cfg.gru_hidden, batch_first=True)
 
     def forward(self, x):
         batch, steps = x.shape[:2]
         x = self.cnn(x.reshape(batch * steps, *x.shape[2:]))
+        x = self.frame_projection(x)
         x = x.reshape(batch, steps, -1)
         _, hidden = self.gru(x)
         return hidden[-1]

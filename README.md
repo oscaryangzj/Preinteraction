@@ -58,6 +58,14 @@ python main.py
 python main.py --models b1_imu b4_late_fusion --horizons 100 150
 ```
 
+逐样本、逐帧查看模型裁剪出的原始 IMU 和阈值处理后 TPD：
+
+```bash
+python -m viz_data.viz_samples Dataset_Preinteraction/001/fused_native_events.csv --horizon 100
+```
+
+左右方向键切换帧，上下方向键切换样本；也可以使用窗口底部按钮。青色框表示配置定义的右下目标区域。使用 `--output snapshot.png` 可只保存指定画面，不打开交互窗口。
+
 仓库不附带真实数据；把实际 CSV 放入上述目录后直接运行即可。
 
 输出：

@@ -50,9 +50,13 @@ def load_subject(csv_path, subject, sensor):
     if df[TIME].isna().any():
         raise DataSchemaError(f"{path} 含非法时间戳")
     df["event_type"] = df["event_type"].astype(str).str.lower().str.strip()
-    session = df.get("session_id", pd.Series("default", index=df.index)).fillna("default").astype(str)
+    # collection_run_id 覆盖同一次采集的所有事件；session_id 在 TPD 行可能为空。
     if "collection_run_id" in df:
-        session = df["collection_run_id"].fillna("default").astype(str) + "::" + session
+        session = df["collection_run_id"].fillna("default").astype(str)
+    else:
+        session = df.get(
+            "session_id", pd.Series("default", index=df.index)
+        ).fillna("default").astype(str)
     df["_session"] = session
 
     result = []

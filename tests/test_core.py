@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import torch
+import matplotlib.pyplot as plt
 
 from src.config import load_config
 from src.data_loader import Session, is_right_bottom, load_subject, tpd_columns
@@ -12,6 +13,7 @@ from src.imu_utils import align_window
 from src.models import NAMES, build_model
 from src.models.models import CausalConv
 from src.train import predict, train_model
+from viz_data.viz_samples import SampleBrowser
 
 
 def _cfg():
@@ -85,6 +87,20 @@ def test_csv_loader(tmp_path):
     np.testing.assert_array_equal(sessions[0].gyro[0], [4, 5, 6])
 
 
+def test_collection_run_groups_sparse_session_ids(tmp_path):
+    cfg = _cfg(); columns = tpd_columns(cfg.sensor)
+    common = {"collection_run_id": "run-1"}
+    rows = [
+        {**common, "session_id": "imu-session", "event_type": "acc", "source_timestamp_ms": 0, "x": 1, "y": 2, "z": 3},
+        {**common, "session_id": "imu-session", "event_type": "gyro", "source_timestamp_ms": 0, "x": 4, "y": 5, "z": 6},
+        {**common, "session_id": np.nan, "event_type": "tpd", "source_timestamp_ms": 0, **{name: 0 for name in columns}},
+    ]
+    path = tmp_path / "fused_native_events.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    sessions = load_subject(path, "001", cfg.sensor)
+    assert len(sessions) == 1 and sessions[0].session == "run-1"
+
+
 def test_metrics_and_validation_threshold():
     y = np.array([0, 0, 1, 1]); p = np.array([.1, .2, .8, .9])
     metrics = binary_metrics(y, p, best_threshold(y, p))
@@ -120,6 +136,9 @@ def test_all_models_and_training():
     tpd = torch.randn(3, frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
     for name in NAMES:
         assert build_model(name, cfg)(imu, tpd).shape == (3,)
+    tpd_model = build_model("b2_tpd", cfg)
+    assert tpd_model.tpd_encoder.cnn[-1].output_size == (5, 3)
+    assert tpd_model.tpd_encoder.frame_projection[1].in_features == 32 * 5 * 3
 
     rng = np.random.default_rng(0); y = (np.arange(16) % 2).astype(np.float32)
     samples = Samples(
@@ -138,3 +157,14 @@ def test_causal_convolution_does_not_use_future_steps():
     with torch.no_grad():
         before, after = layer(x), layer(changed)
     torch.testing.assert_close(before[:, :, :10], after[:, :, :10])
+
+
+def test_sample_browser(tmp_path):
+    session = _session(); cfg = _cfg()
+    session.tpd[:, cfg.sensor.tpd_total - 1] = 500
+    samples = build_samples([session], 100, cfg)
+    browser = SampleBrowser(samples, cfg, 100)
+    browser.move_frame(1); browser.move_sample(1)
+    output = tmp_path / "sample.png"
+    browser.save(output); plt.close(browser.fig)
+    assert output.stat().st_size > 0
