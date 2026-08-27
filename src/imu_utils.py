@@ -24,19 +24,26 @@ def _asof(times, values, query, max_age_ms):
     return values[index], source
 
 
-def align_window(session, endpoint_ms, cfg):
+def align_times(session, time_ms, cfg):
+    """把三路传感器严格因果地对齐到任意一组查询时刻。"""
     data, sensor = cfg.data, cfg.sensor
-    step = 1000.0 / data.sample_rate_hz
-    grid = endpoint_ms - np.arange(data.window_frames - 1, -1, -1) * step
-    acc = _asof(session.acc_t, session.acc, grid, data.imu_max_age_ms)
-    gyro = _asof(session.gyro_t, session.gyro, grid, data.imu_max_age_ms)
-    tpd = _asof(session.tpd_t, session.tpd, grid, data.tpd_max_age_ms)
+    time_ms = np.asarray(time_ms, dtype=np.float64)
+    acc = _asof(session.acc_t, session.acc, time_ms, data.imu_max_age_ms)
+    gyro = _asof(session.gyro_t, session.gyro, time_ms, data.imu_max_age_ms)
+    tpd = _asof(session.tpd_t, session.tpd, time_ms, data.tpd_max_age_ms)
     if acc is None or gyro is None or tpd is None:
         return None
     tpd_value = np.where(tpd[0] > sensor.tpd_noise, tpd[0], 0).astype(np.float32)
     return AlignedWindow(
-        grid,
+        time_ms,
         np.concatenate([acc[0], gyro[0]], axis=1).astype(np.float32),
         tpd_value,
         acc[1], gyro[1], tpd[1],
     )
+
+
+def align_window(session, endpoint_ms, cfg):
+    data = cfg.data
+    step = 1000.0 / data.sample_rate_hz
+    grid = endpoint_ms - np.arange(data.window_frames - 1, -1, -1) * step
+    return align_times(session, grid, cfg)

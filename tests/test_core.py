@@ -213,9 +213,22 @@ def test_causal_convolution_does_not_use_future_steps():
 
 def test_sample_browser(tmp_path):
     session = _session(); cfg = _cfg()
-    samples = build_samples(build_touch_anchors([session], cfg), 100, cfg)
-    browser = SampleBrowser(samples, cfg, 100)
+    session.tpd[:, 0] = 35
+    session.tpd[:, 1] = 120
+    session.tpd[:, -1] = 500
+    anchors = build_touch_anchors([session], cfg)
+    samples = build_samples(anchors, 100, cfg)
+    browser = SampleBrowser(samples, anchors, cfg, 100)
+    display = browser._display_window()
+    assert display.time_ms[-1] == anchors[0].down_ms
+    np.testing.assert_array_equal(display.imu[:cfg.data.window_frames], samples.imu[0])
+    np.testing.assert_array_equal(
+        display.tpd[:cfg.data.window_frames],
+        samples.tpd[0].reshape(cfg.data.window_frames, -1),
+    )
     browser.move_frame(1); browser.move_sample(1)
+    browser.frame_index = browser._frame_count() - 1
+    browser.draw()
     output = tmp_path / "sample.png"
     browser.save(output); plt.close(browser.fig)
     assert output.stat().st_size > 0

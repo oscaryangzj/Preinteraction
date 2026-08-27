@@ -88,9 +88,11 @@ output/
 ├── touch_split.csv
 ├── checkpoints/<model>_h<h>.pt
 └── figures/
+    ├── <model>_h<h>.png
+    └── <model>_h<h>_touch_predictions.png
 ```
 
-`metrics.csv` 包含 Precision、Recall、F1、PR-AUC、ROC-AUC、混淆矩阵和 batch=1 推理 p95。模型用 validation 早停并选择最大 F1 阈值，test 只使用冻结阈值。
+`metrics.csv` 包含 Precision、Recall、F1、PR-AUC、ROC-AUC、混淆矩阵和 batch=1 推理 p95。模型用 validation 早停并选择最大 F1 阈值，test 只使用冻结阈值。每张 `touch_predictions` 图使用深绿色表示分类正确的真实触点，红色表示分类错误的真实触点。
 
 ## 测试
 

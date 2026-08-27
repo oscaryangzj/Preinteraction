@@ -7,25 +7,39 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/preinteraction-matplotlib")
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button
 
 from src.config import load_config
 from src.data_loader import load_subject
 from src.dataset import build_samples, build_touch_anchors
+from src.imu_utils import align_times
+
+
+TPD_CMAP = LinearSegmentedColormap.from_list(
+    "tpd-white-red",
+    ("#ffffff", "#fff5f0", "#fee0d2", "#fcbba1", "#fc9272", "#fb6a4a", "#ef3b2c", "#99000d"),
+    N=256,
+).with_extremes(bad="white", over="#99000d")
+TPD_COLOR_MAX = 150.0
 
 
 class SampleBrowser:
-    """用方向键或按钮逐样本、逐帧浏览未归一化的模型输入。"""
+    """逐帧浏览模型输入，并继续显示到真实 touch-down。"""
 
-    def __init__(self, samples, cfg, horizon_ms, sample_index=0, frame_index=0):
+    def __init__(self, samples, anchors, cfg, horizon_ms, sample_index=0, frame_index=0):
         if len(samples) == 0:
             raise ValueError("没有可视化样本，请检查 touch/down、500ms 间隔和数据范围")
+        if len(samples) != len(anchors):
+            raise ValueError("samples 与 touch anchors 数量不一致")
         self.samples = samples
+        self.anchors = anchors
         self.cfg = cfg
         self.horizon_ms = horizon_ms
         self.sample_index = int(np.clip(sample_index, 0, len(samples) - 1))
-        self.frame_index = int(np.clip(frame_index, 0, cfg.data.window_frames - 1))
+        self._display_cache = {}
+        self.frame_index = int(np.clip(frame_index, 0, self._frame_count() - 1))
 
         self.fig = plt.figure(figsize=(12, 8))
         grid = self.fig.add_gridspec(2, 2, left=.07, right=.97, bottom=.15, top=.91, hspace=.34)
@@ -60,13 +74,13 @@ class SampleBrowser:
             self.move_sample(1)
 
     def move_frame(self, step):
-        frames = self.cfg.data.window_frames
         target = self.frame_index + step
         if target < 0 and self.sample_index > 0:
-            self.sample_index -= 1; target = frames - 1
-        elif target >= frames and self.sample_index < len(self.samples) - 1:
+            self.sample_index -= 1
+            target = self._frame_count() - 1
+        elif target >= self._frame_count() and self.sample_index < len(self.samples) - 1:
             self.sample_index += 1; target = 0
-        self.frame_index = int(np.clip(target, 0, frames - 1))
+        self.frame_index = int(np.clip(target, 0, self._frame_count() - 1))
         self.draw()
 
     def move_sample(self, step):
@@ -74,26 +88,70 @@ class SampleBrowser:
         self.frame_index = 0
         self.draw()
 
+    def _display_window(self):
+        if self.sample_index in self._display_cache:
+            return self._display_cache[self.sample_index]
+        data = self.cfg.data
+        anchor = self.anchors[self.sample_index]
+        step = 1000.0 / data.sample_rate_hz
+        endpoint_ms = anchor.down_ms - self.horizon_ms
+        input_grid = endpoint_ms - np.arange(data.window_frames - 1, -1, -1) * step
+        lookahead = np.arange(endpoint_ms + step, anchor.down_ms, step)
+        lookahead = lookahead[lookahead < anchor.down_ms - 1e-6]
+        grid = np.r_[input_grid, lookahead, anchor.down_ms]
+        window = align_times(anchor.session, grid, self.cfg)
+        if window is None:
+            raise ValueError(f"无法把可视化序列延伸到 touch-down: {anchor.touch_id}")
+        self._display_cache[self.sample_index] = window
+        return window
+
+    def _frame_count(self):
+        return len(self._display_window().time_ms)
+
     def draw(self):
         sensor, data = self.cfg.sensor, self.cfg.data
-        imu = self.samples.imu[self.sample_index]
-        tpd = self.samples.tpd[self.sample_index]
+        anchor = self.anchors[self.sample_index]
+        display = self._display_window()
+        imu, tpd = display.imu, display.tpd
         label = int(self.samples.y[self.sample_index])
-        relative_ms = (np.arange(data.window_frames) - data.window_frames + 1) * 1000 / data.sample_rate_hz
+        relative_ms = display.time_ms - anchor.down_ms
+        is_touch_frame = self.frame_index == len(relative_ms) - 1
+        if self.frame_index < data.window_frames:
+            frame_role = "MODEL INPUT"
+        elif is_touch_frame:
+            frame_role = "TOUCH DOWN"
+        else:
+            frame_role = "LOOKAHEAD (visualization only)"
 
         self.tpd_ax.clear()
         frame = tpd[self.frame_index].reshape(sensor.tpd_rows, sensor.tpd_cols)
-        vmax = max(float(tpd.max()), 1.0)
-        self.tpd_ax.imshow(frame, cmap="magma", origin="upper", vmin=0, vmax=vmax, aspect="auto")
+        visible_frame = np.ma.masked_less_equal(frame, 0)
+        self.tpd_ax.set_facecolor("white")
+        self.tpd_ax.imshow(
+            visible_frame, cmap=TPD_CMAP, origin="upper",
+            vmin=0, vmax=TPD_COLOR_MAX, aspect="auto",
+        )
         left = sensor.tpd_cols * (1 - sensor.target_col) - .5
         top = sensor.tpd_rows * (1 - sensor.target_row) - .5
         self.tpd_ax.add_patch(Rectangle(
             (left, top), sensor.tpd_cols * sensor.target_col, sensor.tpd_rows * sensor.target_row,
             fill=False, edgecolor="cyan", linewidth=2,
         ))
+        if is_touch_frame:
+            touch_col = anchor.touch_x / sensor.screen_width * sensor.tpd_cols - .5
+            touch_row = anchor.touch_y / sensor.screen_height * sensor.tpd_rows - .5
+            self.tpd_ax.scatter(
+                touch_col, touch_row, marker="x", s=130, linewidths=4,
+                color="tab:blue", label="true touch", zorder=4,
+            )
+            self.tpd_ax.scatter(
+                touch_col, touch_row, marker="x", s=90, linewidths=2,
+                color="white", zorder=5,
+            )
+            self.tpd_ax.legend(loc="upper left")
         self.tpd_ax.set(
-            title=f"TPD frame {self.frame_index + 1}/{data.window_frames}\n"
-                  f"relative time = {relative_ms[self.frame_index]:.1f} ms",
+            title=f"TPD frame {self.frame_index + 1}/{len(relative_ms)} | {frame_role}\n"
+                  f"time to touch-down = {relative_ms[self.frame_index]:.1f} ms",
             xlabel="TPD column", ylabel="TPD row",
         )
 
@@ -102,7 +160,7 @@ class SampleBrowser:
         target = "right-bottom" if label else "other"
         self.fig.suptitle(
             f"Sample {self.sample_index + 1}/{len(self.samples)} | label={label} ({target}) | "
-            f"horizon={self.horizon_ms} ms"
+            f"horizon={self.horizon_ms} ms | touch=({anchor.touch_x:.1f}, {anchor.touch_y:.1f})"
         )
         self.fig.canvas.draw_idle()
 
@@ -110,8 +168,12 @@ class SampleBrowser:
         ax.clear()
         for axis, color in zip(range(3), ("tab:red", "tab:green", "tab:blue")):
             ax.plot(time_ms, values[:, axis], marker=".", color=color, label="xyz"[axis])
+        ax.axvspan(time_ms[0], -self.horizon_ms, color="tab:blue", alpha=.06)
+        ax.axvspan(-self.horizon_ms, 0, color="tab:orange", alpha=.08)
+        ax.axvline(-self.horizon_ms, color="tab:green", linestyle=":", linewidth=1.5)
+        ax.axvline(0, color="tab:purple", linestyle=":", linewidth=1.5)
         ax.axvline(time_ms[self.frame_index], color="black", linestyle="--", linewidth=1)
-        ax.set(title=title, xlabel="Time relative to endpoint (ms)", ylabel=ylabel)
+        ax.set(title=title, xlabel="Time relative to touch-down (ms)", ylabel=ylabel)
         ax.grid(alpha=.25); ax.legend(loc="best")
 
     def show(self):
@@ -128,7 +190,7 @@ def main():
     parser.add_argument("csv", help="某个被试的 fused_native_events.csv")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--subject", help="被试编号；默认使用 CSV 父目录名")
-    parser.add_argument("--session", help="只查看指定 session；可用 collection_run_id::session_id")
+    parser.add_argument("--session", help="只查看指定 session；优先对应 collection_run_id")
     parser.add_argument("--horizon", type=int, help="默认使用 config 中第一个 horizon")
     parser.add_argument("--sample", type=int, default=0, help="初始样本下标，从0开始")
     parser.add_argument("--frame", type=int, default=0, help="初始帧下标，从0开始")
@@ -148,7 +210,7 @@ def main():
 
     anchors = build_touch_anchors(sessions, cfg)
     samples = build_samples(anchors, horizon, cfg)
-    browser = SampleBrowser(samples, cfg, horizon, args.sample, args.frame)
+    browser = SampleBrowser(samples, anchors, cfg, horizon, args.sample, args.frame)
     if args.output:
         browser.save(args.output)
     else:

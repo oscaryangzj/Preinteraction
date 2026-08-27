@@ -25,6 +25,7 @@ from src.models import NAMES
 from src.train import run_experiment
 from viz_data.viz import plot_result
 from viz_data.viz_compare import plot_comparison
+from viz_data.viz_touch_predictions import plot_touch_predictions
 
 
 def parse_args():
@@ -72,6 +73,12 @@ def main():
                 data["test"].y, probabilities, row["threshold"],
                 cfg.output_dir / "figures" / f"{name}_h{horizon}.png",
                 f"{name}, h={horizon} ms",
+            )
+            plot_touch_predictions(
+                touch_splits["test"], data["test"].y, probabilities,
+                row["threshold"], cfg.sensor,
+                cfg.output_dir / "figures" / f"{name}_h{horizon}_touch_predictions.png",
+                f"{name}, h={horizon} ms: touch classification",
             )
 
     save_metrics(rows, cfg.output_dir / "metrics.csv")
