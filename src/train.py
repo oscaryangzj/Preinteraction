@@ -7,7 +7,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from .evaluation import best_threshold, binary_metrics, sigmoid
-from .models import build_model
+from .models import TIME_SURFACE_NAME, build_model
 
 
 def resolve_device(name):
@@ -20,13 +20,21 @@ def resolve_device(name):
     return torch.device("cpu")
 
 
+def _tpd_input(samples, model):
+    if model.name != TIME_SURFACE_NAME:
+        return samples.tpd
+    if samples.time_surface is None:
+        raise ValueError("time-surface 模型缺少 samples.time_surface")
+    return np.concatenate((samples.time_surface, samples.tpd[:, -1]), axis=1)
+
+
 def make_loader(samples, model, batch_size, shuffle):
     if model.name == "b1_imu":
         arrays = (samples.imu, samples.y)
     elif model.name == "b2_tpd":
         arrays = (samples.tpd, samples.y)
     else:
-        arrays = (samples.imu, samples.tpd, samples.y)
+        arrays = (samples.imu, _tpd_input(samples, model), samples.y)
     tensors = [torch.from_numpy(x) for x in arrays]
     return DataLoader(TensorDataset(*tensors), batch_size=batch_size, shuffle=shuffle)
 
@@ -73,7 +81,8 @@ def train_model(model, train, val, cfg, device):
     positives = float(train.y.sum())
     pos_weight = torch.tensor((len(train) - positives) / positives, device=device)
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    optimizer = torch.optim.AdamW(parameters, lr=cfg.lr, weight_decay=cfg.weight_decay)
 
     best_loss, best_state, stale = float("inf"), None, 0
     for epoch in range(1, cfg.epochs + 1):
@@ -94,7 +103,10 @@ def train_model(model, train, val, cfg, device):
 
 def latency_p95(model, sample, device, iterations=100):
     imu = torch.from_numpy(sample.imu[:1]).to(device) if model.name != "b2_tpd" else None
-    tpd = torch.from_numpy(sample.tpd[:1]).to(device) if model.name != "b1_imu" else None
+    tpd = (
+        torch.from_numpy(_tpd_input(sample, model)[:1]).to(device)
+        if model.name != "b1_imu" else None
+    )
     times = []
     model.eval()
     def sync():
@@ -113,7 +125,16 @@ def latency_p95(model, sample, device, iterations=100):
 def run_experiment(name, horizon, data, cfg):
     train_cfg = getattr(cfg.models, name)
     device = resolve_device(cfg.train.device)
-    model = build_model(name, cfg).to(device)
+    model = build_model(name, cfg)
+    if name == TIME_SURFACE_NAME:
+        base_path = cfg.output_dir / "checkpoints" / f"b1_imu_h{horizon}.pt"
+        if not base_path.is_file():
+            raise FileNotFoundError(f"time-surface 模型需要先训练 {base_path.name}")
+        checkpoint = torch.load(base_path, map_location="cpu", weights_only=True)
+        if checkpoint.get("model_name") != "b1_imu" or checkpoint.get("horizon") != horizon:
+            raise ValueError(f"{base_path} 不是匹配 horizon 的 b1_imu checkpoint")
+        model.load_base_state(checkpoint["model"])
+    model = model.to(device)
     model = train_model(model, data["train"], data["val"], train_cfg, device)
     val_p = predict(model, data["val"], train_cfg.batch_size, device)
     threshold = best_threshold(data["val"].y, val_p)

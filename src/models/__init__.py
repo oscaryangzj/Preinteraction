@@ -1,6 +1,14 @@
-from .models import EdgeEarlyConcatModel, EdgeFeatureExtractor, NAMES, BinaryModel, build_model
+from .models import (
+    BinaryModel,
+    EdgeEarlyConcatModel,
+    EdgeFeatureExtractor,
+    NAMES,
+    TIME_SURFACE_NAME,
+    TimeSurfaceResidualModel,
+    build_model,
+)
 
 __all__ = [
-    "NAMES", "BinaryModel", "EdgeFeatureExtractor", "EdgeEarlyConcatModel",
-    "build_model",
+    "NAMES", "TIME_SURFACE_NAME", "BinaryModel", "EdgeFeatureExtractor",
+    "EdgeEarlyConcatModel", "TimeSurfaceResidualModel", "build_model",
 ]

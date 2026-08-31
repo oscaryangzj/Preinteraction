@@ -18,6 +18,7 @@ data:
   subjects: ["001", "002", "003"]
   sample_rate_hz: 67
   window_frames: 15
+  tpd_time_surface_tau_ms: 60
   horizons_ms: [100, 150, 200]
   min_touch_down_interval_ms: 500
   imu_max_age_ms: 40
@@ -28,7 +29,7 @@ data:
     test: 0.15
 
 models:
-  names: [b1_imu, b2_tpd, b3_edge_concat_last, b3_edge_concat_last_tail, b4_late_fusion]
+  names: [b1_imu, b2_tpd, b3_edge_concat_last, b3_edge_concat_last_tail, b4_late_fusion, b5_time_surface_residual]
 
   # B1：仅 IMU
   b1_imu:
@@ -82,6 +83,17 @@ models:
     dilations: [1, 2, 4]
     kernel_size: 3
     gru_hidden: 64
+    dropout: 0.1
+    epochs: 50
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 8
+
+  # B5：endpoint [time-surface, TPD] 双通道对冻结 IMU 基线做有界残差修正
+  b5_time_surface_residual:
+    trace_hidden: 32
+    delta_max: 1.0
     dropout: 0.1
     epochs: 50
     batch_size: 128

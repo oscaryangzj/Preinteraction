@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from .data_loader import Session, is_right_bottom_xy
-from .imu_utils import align_window
+from .imu_utils import align_window, endpoint_time_surface
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class Samples:
     touch_id: np.ndarray = None
     down_ms: np.ndarray = None
     endpoint_ms: np.ndarray = None
+    time_surface: np.ndarray = None
 
     def __len__(self):
         return len(self.y)
@@ -42,6 +43,7 @@ def _empty_samples(cfg):
         np.empty(0, object),
         np.empty(0, np.float64),
         np.empty(0, np.float64),
+        np.empty((0, 1, sensor.tpd_rows, sensor.tpd_cols), np.float32),
     )
 
 
@@ -126,7 +128,7 @@ def build_samples(anchors, horizon_ms, cfg):
     if not anchors:
         return _empty_samples(cfg)
 
-    imu, tpd = [], []
+    imu, tpd, time_surface = [], [], []
     for anchor in anchors:
         endpoint_ms = anchor.down_ms - horizon_ms
         window = align_window(anchor.session, endpoint_ms, cfg)
@@ -134,6 +136,14 @@ def build_samples(anchors, horizon_ms, cfg):
             raise RuntimeError(f"已验证的 touch 窗口无法再次对齐: {anchor.touch_id}, h={horizon_ms}")
         imu.append(window.imu)
         tpd.append(window.tpd)
+        time_surface.append(endpoint_time_surface(
+            anchor.session.tpd_t,
+            anchor.session.tpd,
+            window.time_ms[0],
+            endpoint_ms,
+            cfg.sensor.tpd_noise,
+            cfg.data.tpd_time_surface_tau_ms,
+        ))
     sensor = cfg.sensor
     return Samples(
         np.stack(imu),
@@ -142,6 +152,7 @@ def build_samples(anchors, horizon_ms, cfg):
         np.asarray([anchor.touch_id for anchor in anchors], object),
         np.asarray([anchor.down_ms for anchor in anchors], np.float64),
         np.asarray([anchor.down_ms - horizon_ms for anchor in anchors], np.float64),
+        np.stack(time_surface).reshape(-1, 1, sensor.tpd_rows, sensor.tpd_cols),
     )
 
 

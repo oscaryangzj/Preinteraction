@@ -47,3 +47,19 @@ def align_window(session, endpoint_ms, cfg):
     step = 1000.0 / data.sample_rate_hz
     grid = endpoint_ms - np.arange(data.window_frames - 1, -1, -1) * step
     return align_times(session, grid, cfg)
+
+
+def endpoint_time_surface(tpd_t, tpd, start_ms, endpoint_ms, noise, tau_ms):
+    """用观测窗口内的原生 TPD 上升沿生成 endpoint time-surface。"""
+    if tau_ms <= 0:
+        raise ValueError("time-surface tau 必须为正数")
+    begin = int(np.searchsorted(tpd_t, start_ms, side="left"))
+    end = int(np.searchsorted(tpd_t, endpoint_ms, side="right"))
+    previous = np.zeros(tpd.shape[1], dtype=bool)
+    last_onset = np.full(tpd.shape[1], -np.inf, dtype=np.float64)
+    for source_ms, frame in zip(tpd_t[begin:end], tpd[begin:end]):
+        active = frame > noise
+        last_onset[active & ~previous] = source_ms
+        previous = active
+    age = endpoint_ms - last_onset
+    return np.where(np.isfinite(age), np.exp(-age / tau_ms), 0).astype(np.float32)

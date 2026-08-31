@@ -5,7 +5,8 @@ import torch.nn.functional as F
 
 
 EDGE_CONCAT_NAMES = ("b3_edge_concat_last", "b3_edge_concat_last_tail")
-NAMES = ("b1_imu", "b2_tpd", *EDGE_CONCAT_NAMES, "b4_late_fusion")
+TIME_SURFACE_NAME = "b5_time_surface_residual"
+NAMES = ("b1_imu", "b2_tpd", *EDGE_CONCAT_NAMES, "b4_late_fusion", TIME_SURFACE_NAME)
 
 
 class CausalConv(nn.Module):
@@ -179,7 +180,63 @@ class BinaryModel(nn.Module):
         return self.head(hidden).squeeze(-1)
 
 
+class TimeSurfaceResidualModel(nn.Module):
+    """用 endpoint [time-surface, TPD] 小图对冻结的 IMU logit 做有界修正。"""
+
+    def __init__(self, cfg):
+        super().__init__()
+        model_cfg = getattr(cfg.models, TIME_SURFACE_NAME)
+        self.name = TIME_SURFACE_NAME
+        self.delta_max = float(model_cfg.delta_max)
+        self.base = BinaryModel("b1_imu", cfg.models.b1_imu, cfg.sensor)
+        for parameter in self.base.parameters():
+            parameter.requires_grad = False
+
+        hidden = model_cfg.trace_hidden
+        self.trace_encoder = nn.Sequential(
+            nn.Conv2d(2, 8, kernel_size=3, padding=1), nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(8, 16, kernel_size=3, padding=1), nn.ReLU(),
+            nn.AdaptiveAvgPool2d((4, 2)),
+            nn.Flatten(), nn.Linear(16 * 4 * 2, hidden), nn.ReLU(),
+        )
+        self.gate = nn.Linear(hidden, 1)
+        self.residual = nn.Sequential(
+            nn.Linear(cfg.models.b1_imu.gru_hidden + hidden, hidden), nn.SiLU(),
+            nn.Dropout(model_cfg.dropout), nn.Linear(hidden, 1),
+        )
+        nn.init.constant_(self.gate.bias, -2.0)
+        nn.init.zeros_(self.residual[-1].weight)
+        nn.init.zeros_(self.residual[-1].bias)
+
+    def load_base_state(self, state):
+        self.base.load_state_dict(state)
+
+    def train(self, mode=True):
+        super().train(mode)
+        self.base.eval()
+        return self
+
+    def forward(self, imu, tpd_image):
+        if tpd_image.ndim != 4 or tpd_image.shape[1] != 2:
+            raise ValueError(
+                f"time-surface 输入应为 [B,2,H,W]，实际 {tuple(tpd_image.shape)}"
+            )
+        with torch.no_grad():
+            imu_hidden = self.base.imu_encoder(imu)
+            base_logit = self.base.head(imu_hidden).squeeze(-1)
+        trace_hidden = self.trace_encoder(tpd_image)
+        gate = torch.sigmoid(self.gate(trace_hidden)).squeeze(-1)
+        available = (tpd_image[:, 0].abs().sum(dim=(1, 2)) > 0).to(gate.dtype)
+        residual = self.residual(
+            torch.cat((imu_hidden, trace_hidden), dim=-1)
+        ).squeeze(-1)
+        return base_logit + available * gate * self.delta_max * torch.tanh(residual)
+
+
 def build_model(name, cfg):
     if name in EDGE_CONCAT_NAMES:
         return EdgeEarlyConcatModel(name, getattr(cfg.models, name), cfg.sensor)
+    if name == TIME_SURFACE_NAME:
+        return TimeSurfaceResidualModel(cfg)
     return BinaryModel(name, getattr(cfg.models, name), cfg.sensor)

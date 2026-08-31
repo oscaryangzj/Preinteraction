@@ -39,6 +39,8 @@ def load_config(path="config.yaml"):
         raise ConfigError("sensor.target_row/target_col 必须在 (0,1] 内")
     if d.sample_rate_hz <= 0 or d.window_frames < 2:
         raise ConfigError("sample_rate_hz 必须>0，window_frames 必须>=2")
+    if d.tpd_time_surface_tau_ms <= 0:
+        raise ConfigError("tpd_time_surface_tau_ms 必须为正数")
     if not d.subjects or len(set(d.subjects)) != len(d.subjects):
         raise ConfigError("data.subjects 必须非空且不能重复")
     if not d.horizons_ms or any(h <= 0 for h in d.horizons_ms):

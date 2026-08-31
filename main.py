@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""加载数据，训练单模态、边缘提前拼接与双路 CRNN 后融合模型。"""
+"""加载数据，训练单模态、边缘拼接、后融合与 time-surface 残差模型。"""
 import argparse
 import os
 import random
@@ -21,7 +21,7 @@ from src.dataset import (
     split_touch_anchors,
 )
 from src.evaluation import save_metrics
-from src.models import NAMES
+from src.models import NAMES, TIME_SURFACE_NAME
 from src.train import run_experiment
 from viz_data.viz import plot_result
 from viz_data.viz_compare import plot_comparison
@@ -39,7 +39,11 @@ def parse_args():
 def main():
     args = parse_args()
     cfg = load_config(args.config)
-    models = args.models or cfg.models.names
+    models = list(args.models or cfg.models.names)
+    if TIME_SURFACE_NAME in models:
+        if "b1_imu" in models:
+            models.remove("b1_imu")
+        models.insert(0, "b1_imu")
     horizons = args.horizons or cfg.data.horizons_ms
     unknown = set(horizons) - set(cfg.data.horizons_ms)
     if unknown:

@@ -2,7 +2,7 @@
 
 目标：左手持机时，仅使用真实 `touch/down` 前 100/150/200 ms 及更早的 IMU 与完整 TPD 网格，判断该触点是否位于 `sensor.target_row/target_col` 定义的右下目标区域。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
 
-当前保留两个单模态消融、两个边缘提前拼接实验和一个双路后融合实验：
+当前保留两个单模态消融、两个边缘提前拼接、一个双路后融合和一个 time-surface 残差实验：
 
 | 模型 | 输入 |
 |---|---|
@@ -11,8 +11,9 @@
 | `b3_edge_concat_last` | k=2 的左/右/下边缘统计及差分，与 IMU 原值及差分逐帧拼接；只读联合 GRU 最后一帧 |
 | `b3_edge_concat_last_tail` | 与上面相同，同时读取联合 GRU 最后一帧和最后三帧均值 |
 | `b4_late_fusion` | IMU、TPD 各自经过 CRNN，GRU 末态拼接后输入 MLP |
+| `b5_time_surface_residual` | endpoint 的 `[time-surface, TPD]` 双通道经小型 2D-CNN，对冻结的 `b1_imu` logit 做有界修正 |
 
-IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU。没有质心、角速度积分、二维坐标回归、门控、注意力或逐帧直接拼接。
+IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU。B5 的 time-surface 只使用当前 15 帧窗口内原生 TPD 上升沿，窗口外为零，衰减常数来自 `data.tpd_time_surface_tau_ms`；当前 TPD endpoint 继续使用训练集 P99 归一化。
 
 ## 数据
 
@@ -37,6 +38,7 @@ tpd_0, ..., tpd_<tpd_total-1>
 - 对齐结果保留统一时间轴及三路 source timestamp，保证每个来源时刻都不晚于对应查询时刻。
 - TPD 是 `raw-baseline`，执行 `D<=sensor.tpd_noise → 0`，不再减一次阈值。
 - IMU 只用训练集拟合各通道 mean/std；TPD 使用训练集非零值的全局 P99 缩放并截断至 `[0,3]`，所有 taxel 共用一个尺度，噪声零值保持为零。
+- B5 在每个 horizon 先训练并冻结同一次运行的 `b1_imu`，再只训练双通道 2D-CNN、gate 和残差 head；单独选择 B5 时会自动先运行 B1。
 
 采样与标签规则：
 

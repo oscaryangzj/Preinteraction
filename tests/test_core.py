@@ -22,8 +22,8 @@ from src.dataset import (
     split_touch_anchors,
 )
 from src.evaluation import best_threshold, binary_metrics
-from src.imu_utils import align_window
-from src.models import NAMES, build_model
+from src.imu_utils import align_window, endpoint_time_surface
+from src.models import NAMES, TIME_SURFACE_NAME, build_model
 from src.models.models import CausalConv, EdgeFeatureExtractor
 from src.train import predict, train_model
 from viz_data.viz_samples import SampleBrowser
@@ -33,12 +33,13 @@ def _cfg():
     data = SimpleNamespace(
         sample_rate_hz=67, window_frames=15, imu_max_age_ms=40,
         tpd_max_age_ms=40, horizons_ms=(100, 150, 200),
+        tpd_time_surface_tau_ms=60,
         min_touch_down_interval_ms=500,
         split=SimpleNamespace(train=.7, val=.15, test=.15),
     )
     model = dict(
         channels=(4, 4, 4), dilations=(1, 2, 4), kernel_size=3,
-        gru_hidden=4, dropout=0.0,
+        gru_hidden=4, trace_hidden=4, delta_max=1.0, dropout=0.0,
     )
     models = SimpleNamespace(**{name: SimpleNamespace(**model) for name in NAMES})
     return SimpleNamespace(
@@ -81,6 +82,18 @@ def test_causal_window_and_noise_floor():
     assert before.tpd.shape == (cfg.data.window_frames, cfg.sensor.tpd_total)
     assert np.all(before.tpd[:, 0] == 0)
     assert np.all(before.tpd[:, 1] == np.float32(cfg.sensor.tpd_noise + 0.1))
+
+
+def test_endpoint_time_surface_uses_only_window_onsets():
+    times = np.array([0, 10, 20, 30, 40], dtype=float)
+    tpd = np.zeros((len(times), 3), np.float32)
+    tpd[:, 0] = 31  # 窗口外视为零，首个窗口内原生帧形成边界 onset。
+    tpd[2:, 1] = 31
+    tpd[3, 2] = 31
+    surface = endpoint_time_surface(times, tpd, 5, 50, noise=30, tau_ms=10)
+    np.testing.assert_allclose(surface, [np.exp(-4), np.exp(-3), np.exp(-2)], rtol=1e-6)
+    with np.testing.assert_raises(ValueError):
+        endpoint_time_surface(times, tpd, 5, 50, noise=30, tau_ms=0)
 
 
 def test_real_touch_coordinate_label():
@@ -147,6 +160,9 @@ def test_horizons_share_endpoint_grid_and_train_only_normalization():
     assert h100.tpd.shape[1:] == (
         cfg.data.window_frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols
     )
+    assert h100.time_surface.shape[1:] == (
+        1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols
+    )
 
     shape = (2, cfg.data.window_frames); total = cfg.sensor.tpd_total
     train = Samples(np.ones((*shape, 6), np.float32), np.zeros((*shape, total), np.float32), np.array([0, 1], np.float32))
@@ -187,7 +203,11 @@ def test_all_models_and_training():
     imu = torch.randn(3, frames, 6)
     tpd = torch.randn(3, frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
     for name in NAMES:
-        assert build_model(name, cfg)(imu, tpd).shape == (3,)
+        model_tpd = (
+            torch.randn(3, 2, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
+            if name == TIME_SURFACE_NAME else tpd
+        )
+        assert build_model(name, cfg)(imu, model_tpd).shape == (3,)
     tpd_model = build_model("b2_tpd", cfg)
     assert tpd_model.tpd_encoder.cnn[-1].output_size == (5, 3)
     assert tpd_model.tpd_encoder.frame_projection[1].in_features == 32 * 5 * 3
@@ -201,6 +221,24 @@ def test_all_models_and_training():
     model = build_model("b1_imu", cfg)
     model = train_model(model, samples, samples, train_cfg, torch.device("cpu"))
     assert predict(model, samples, 8, torch.device("cpu")).shape == (16,)
+
+
+def test_time_surface_residual_preserves_frozen_imu_for_empty_input():
+    cfg = _cfg(); frames = cfg.data.window_frames
+    model = build_model(TIME_SURFACE_NAME, cfg).eval()
+    imu = torch.randn(3, frames, 6)
+    empty = torch.zeros(3, 2, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
+    with torch.no_grad():
+        expected = model.base(imu, None)
+        actual = model(imu, empty)
+        static_tpd = empty.clone()
+        static_tpd[:, 1] = 1
+        static_actual = model(imu, static_tpd)
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(static_actual, expected)
+    assert not any(parameter.requires_grad for parameter in model.base.parameters())
+    model.train()
+    assert not model.base.training
 
 
 def test_edge_features_use_only_k2_left_right_bottom():
