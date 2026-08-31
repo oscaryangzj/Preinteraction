@@ -10,8 +10,8 @@ sensor:
   tpd_cols: 18
   tpd_total: 720
   tpd_noise: 30
-  target_row: 0.15
-  target_col: 0.25
+  target_row: 0.25
+  target_col: 0.40
 
 data:
   csv_name: fused_native_events.csv

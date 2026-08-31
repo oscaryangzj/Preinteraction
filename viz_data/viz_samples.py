@@ -16,7 +16,6 @@ from src.data_loader import load_subject
 from src.dataset import build_samples, build_touch_anchors
 from src.imu_utils import align_times
 
-
 TPD_CMAP = LinearSegmentedColormap.from_list(
     "tpd-white-red",
     ("#ffffff", "#fff5f0", "#fee0d2", "#fcbba1", "#fc9272", "#fb6a4a", "#ef3b2c", "#99000d"),
