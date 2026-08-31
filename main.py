@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""加载数据，训练单模态消融与双路 CRNN 后融合模型。"""
+"""加载数据，训练单模态、边缘提前拼接与双路 CRNN 后融合模型。"""
 import argparse
 import os
 import random
@@ -59,7 +59,9 @@ def main():
         counts = " ".join(f"{k}={len(v)}" for k, v in data.items())
         print(f"h={horizon}: {counts}")
         for name in models:
-            seed = cfg.project.seed + int(horizon) + 1000 * NAMES.index(name)
+            # last 与 last+tail 使用相同初始化，尽量只比较 readout 的差异。
+            seed_name = "b3_edge_concat_last" if name == "b3_edge_concat_last_tail" else name
+            seed = cfg.project.seed + int(horizon) + 1000 * NAMES.index(seed_name)
             random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
             print(f"  {name}")
             row, probabilities = run_experiment(name, horizon, data, cfg)

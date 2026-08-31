@@ -28,7 +28,7 @@ data:
     test: 0.15
 
 models:
-  names: [b1_imu, b2_tpd, b4_late_fusion]
+  names: [b1_imu, b2_tpd, b3_edge_concat_last, b3_edge_concat_last_tail, b4_late_fusion]
 
   # B1：仅 IMU
   b1_imu:
@@ -55,6 +55,26 @@ models:
     lr: 0.001
     weight_decay: 0.0001
     patience: 8
+
+  # B3-last：k=2 的左/右/下 TPD 边缘统计与 IMU 逐帧直接拼接，只读 GRU 最后一帧
+  b3_edge_concat_last:
+    gru_hidden: 32
+    dropout: 0.1
+    epochs: 100
+    batch_size: 16
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 15
+
+  # B3-last+tail：与上面完全相同，但同时读取 GRU 最后一帧和最后三帧均值
+  b3_edge_concat_last_tail:
+    gru_hidden: 32
+    dropout: 0.1
+    epochs: 100
+    batch_size: 16
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 15
 
   # B4：IMU 与 TPD 分别经过 CRNN，在 GRU 末态拼接后交给 MLP
   b4_late_fusion:

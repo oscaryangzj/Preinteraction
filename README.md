@@ -2,12 +2,14 @@
 
 目标：左手持机时，仅使用真实 `touch/down` 前 100/150/200 ms 及更早的 IMU 与完整 TPD 网格，判断该触点是否位于 `sensor.target_row/target_col` 定义的右下目标区域。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
 
-当前保留两个单模态消融和一个双路后融合实验：
+当前保留两个单模态消融、两个边缘提前拼接实验和一个双路后融合实验：
 
 | 模型 | 输入 |
 |---|---|
 | `b1_imu` | `window_frames × 6` IMU |
 | `b2_tpd` | `window_frames × 1 × tpd_rows × tpd_cols` TPD 网格 |
+| `b3_edge_concat_last` | k=2 的左/右/下边缘统计及差分，与 IMU 原值及差分逐帧拼接；只读联合 GRU 最后一帧 |
+| `b3_edge_concat_last_tail` | 与上面相同，同时读取联合 GRU 最后一帧和最后三帧均值 |
 | `b4_late_fusion` | IMU、TPD 各自经过 CRNN，GRU 末态拼接后输入 MLP |
 
 IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU。没有质心、角速度积分、二维坐标回归、门控、注意力或逐帧直接拼接。
@@ -61,6 +63,14 @@ python main.py
 
 ```bash
 python main.py --models b1_imu b4_late_fusion --horizons 100 150
+```
+
+只比较两个边缘提前拼接 readout：
+
+```bash
+python main.py \
+  --models b3_edge_concat_last b3_edge_concat_last_tail \
+  --horizons 100
 ```
 
 逐样本、逐帧查看模型裁剪出的原始 IMU 和阈值处理后 TPD：

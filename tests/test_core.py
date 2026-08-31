@@ -24,7 +24,7 @@ from src.dataset import (
 from src.evaluation import best_threshold, binary_metrics
 from src.imu_utils import align_window
 from src.models import NAMES, build_model
-from src.models.models import CausalConv
+from src.models.models import CausalConv, EdgeFeatureExtractor
 from src.train import predict, train_model
 from viz_data.viz_samples import SampleBrowser
 
@@ -201,6 +201,37 @@ def test_all_models_and_training():
     model = build_model("b1_imu", cfg)
     model = train_model(model, samples, samples, train_cfg, torch.device("cpu"))
     assert predict(model, samples, 8, torch.device("cpu")).shape == (16,)
+
+
+def test_edge_features_use_only_k2_left_right_bottom():
+    extractor = EdgeFeatureExtractor(40, 18)
+    tpd = torch.zeros(1, 2, 1, 40, 18)
+    with torch.no_grad():
+        empty = extractor(tpd)
+    assert empty.shape == (1, 2, 9)
+    torch.testing.assert_close(empty[..., 0::3], torch.zeros(1, 2, 3))
+    torch.testing.assert_close(empty[..., 1::3], torch.full((1, 2, 3), 0.5))
+    torch.testing.assert_close(empty[..., 2::3], torch.zeros(1, 2, 3))
+
+    tpd[0, 0, 0, 0, :2] = 1
+    with torch.no_grad():
+        feature = extractor(tpd)[0, 0]
+    torch.testing.assert_close(feature[0], torch.log1p(torch.tensor(2.0)))
+    torch.testing.assert_close(feature[1], torch.tensor(0.5 / 40))
+    torch.testing.assert_close(feature[2], torch.tensor(0.0))
+    torch.testing.assert_close(feature[3:], empty[0, 0, 3:])
+
+
+def test_edge_concat_readouts_only_differ_after_joint_gru():
+    cfg = _cfg(); frames = cfg.data.window_frames
+    imu = torch.randn(3, frames, 6)
+    tpd = torch.rand(3, frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
+    last = build_model("b3_edge_concat_last", cfg)
+    last_tail = build_model("b3_edge_concat_last_tail", cfg)
+    assert last.fusion[0].in_features == 30
+    assert last.head[0].in_features == cfg.models.b3_edge_concat_last.gru_hidden
+    assert last_tail.head[0].in_features == 2 * cfg.models.b3_edge_concat_last_tail.gru_hidden
+    assert last(imu, tpd).shape == last_tail(imu, tpd).shape == (3,)
 
 
 def test_causal_convolution_does_not_use_future_steps():
