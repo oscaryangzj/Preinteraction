@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from .data_loader import Session, is_right_bottom_xy
-from .imu_utils import align_window, endpoint_time_surface
+from .imu_utils import align_window, endpoint_time_surface, prefix_reconstruct_tpd
 
 
 @dataclass(frozen=True)
@@ -131,14 +131,25 @@ def build_samples(anchors, horizon_ms, cfg):
     imu, tpd, time_surface = [], [], []
     for anchor in anchors:
         endpoint_ms = anchor.down_ms - horizon_ms
-        window = align_window(anchor.session, endpoint_ms, cfg)
+        window = align_window(anchor.session, endpoint_ms, cfg, reconstruct_tpd=True)
         if window is None:
             raise RuntimeError(f"已验证的 touch 窗口无法再次对齐: {anchor.touch_id}, h={horizon_ms}")
         imu.append(window.imu)
         tpd.append(window.tpd)
+        tpd_zero_ms = window.time_ms[0]
+        native_begin = int(np.searchsorted(
+            anchor.session.tpd_t, tpd_zero_ms, side="right"
+        ))
+        native_end = int(np.searchsorted(
+            anchor.session.tpd_t, endpoint_ms, side="right"
+        ))
+        native_t = anchor.session.tpd_t[native_begin:native_end]
+        native_level = prefix_reconstruct_tpd(
+            anchor.session.tpd_t, anchor.session.tpd, native_t, tpd_zero_ms
+        )
         time_surface.append(endpoint_time_surface(
-            anchor.session.tpd_t,
-            anchor.session.tpd,
+            native_t,
+            native_level,
             window.time_ms[0],
             endpoint_ms,
             cfg.sensor.tpd_noise,

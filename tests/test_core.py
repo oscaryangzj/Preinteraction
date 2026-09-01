@@ -22,7 +22,7 @@ from src.dataset import (
     split_touch_anchors,
 )
 from src.evaluation import best_threshold, binary_metrics
-from src.imu_utils import align_window, endpoint_time_surface
+from src.imu_utils import align_window, endpoint_time_surface, prefix_reconstruct_tpd
 from src.models import NAMES, TIME_SURFACE_NAME, build_model
 from src.models.models import CausalConv, EdgeFeatureExtractor
 from src.train import predict, train_model
@@ -82,6 +82,27 @@ def test_causal_window_and_noise_floor():
     assert before.tpd.shape == (cfg.data.window_frames, cfg.sensor.tpd_total)
     assert np.all(before.tpd[:, 0] == 0)
     assert np.all(before.tpd[:, 1] == np.float32(cfg.sensor.tpd_noise + 0.1))
+
+
+def test_prefix_reconstruction_anchors_at_first_frame_without_repeating_delta():
+    times = np.array([680, 700, 710, 730, 760], dtype=float)
+    delta = np.array([
+        [999, -999],
+        [888, -888],
+        [40, -5],
+        [-10, 2],
+        [1000, 1000],
+    ], np.float32)
+    query = np.array([690, 700, 705, 710, 720, 730], dtype=float)
+    reconstructed = prefix_reconstruct_tpd(times, delta, query, zero_ms=700)
+    np.testing.assert_array_equal(reconstructed, [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [40, -5],
+        [40, -5],
+        [30, -3],
+    ])
 
 
 def test_endpoint_time_surface_uses_only_window_onsets():
@@ -160,6 +181,8 @@ def test_horizons_share_endpoint_grid_and_train_only_normalization():
     assert h100.tpd.shape[1:] == (
         cfg.data.window_frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols
     )
+    assert np.all(h100.tpd[:, 0] == 0)
+    assert np.all(h200.tpd[:, 0] == 0)
     assert h100.time_surface.shape[1:] == (
         1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols
     )
@@ -290,6 +313,8 @@ def test_sample_browser(tmp_path):
     browser = SampleBrowser(samples, anchors, cfg, 100)
     display = browser._display_window()
     assert display.time_ms[-1] == anchors[0].down_ms
+    assert np.all(display.tpd[0] == 0)
+    assert np.any(display.tpd[1:] != 0)
     np.testing.assert_array_equal(display.imu[:cfg.data.window_frames], samples.imu[0])
     np.testing.assert_array_equal(
         display.tpd[:cfg.data.window_frames],

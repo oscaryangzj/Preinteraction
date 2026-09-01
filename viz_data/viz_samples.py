@@ -7,7 +7,6 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/preinteraction-matplotlib")
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button
 
@@ -16,12 +15,7 @@ from src.data_loader import load_subject
 from src.dataset import build_samples, build_touch_anchors
 from src.imu_utils import align_times
 
-TPD_CMAP = LinearSegmentedColormap.from_list(
-    "tpd-white-red",
-    ("#ffffff", "#fff5f0", "#fee0d2", "#fcbba1", "#fc9272", "#fb6a4a", "#ef3b2c", "#99000d"),
-    N=256,
-).with_extremes(bad="white", over="#99000d")
-TPD_COLOR_MAX = 150.0
+TPD_CMAP = "RdBu_r"
 
 
 class SampleBrowser:
@@ -98,7 +92,7 @@ class SampleBrowser:
         lookahead = np.arange(endpoint_ms + step, anchor.down_ms, step)
         lookahead = lookahead[lookahead < anchor.down_ms - 1e-6]
         grid = np.r_[input_grid, lookahead, anchor.down_ms]
-        window = align_times(anchor.session, grid, self.cfg)
+        window = align_times(anchor.session, grid, self.cfg, input_grid[0])
         if window is None:
             raise ValueError(f"无法把可视化序列延伸到 touch-down: {anchor.touch_id}")
         self._display_cache[self.sample_index] = window
@@ -124,11 +118,15 @@ class SampleBrowser:
 
         self.tpd_ax.clear()
         frame = tpd[self.frame_index].reshape(sensor.tpd_rows, sensor.tpd_cols)
-        visible_frame = np.ma.masked_less_equal(frame, 0)
+        input_magnitude = np.abs(tpd[:data.window_frames])
+        nonzero = input_magnitude[input_magnitude > 0]
+        color_max = max(
+            float(np.percentile(nonzero, 99)) if nonzero.size else 0.0, 1.0
+        )
         self.tpd_ax.set_facecolor("white")
         self.tpd_ax.imshow(
-            visible_frame, cmap=TPD_CMAP, origin="upper",
-            vmin=0, vmax=TPD_COLOR_MAX, aspect="auto",
+            frame, cmap=TPD_CMAP, origin="upper",
+            vmin=-color_max, vmax=color_max, aspect="auto",
         )
         left = sensor.tpd_cols * (1 - sensor.target_col) - .5
         top = sensor.tpd_rows * (1 - sensor.target_row) - .5
@@ -149,9 +147,13 @@ class SampleBrowser:
             )
             self.tpd_ax.legend(loc="upper left")
         self.tpd_ax.set(
-            title=f"TPD frame {self.frame_index + 1}/{len(relative_ms)} | {frame_role}\n"
-                  f"time to touch-down = {relative_ms[self.frame_index]:.1f} ms",
             xlabel="TPD column", ylabel="TPD row",
+        )
+        self.tpd_ax.set_title(
+            f"Reconstructed TPD {self.frame_index + 1}/{len(relative_ms)} | {frame_role}\n"
+            f"t={relative_ms[self.frame_index]:.1f} ms | "
+            f"zero=frame 1 ({relative_ms[0]:.1f} ms) | scale=±{color_max:.1f}",
+            fontsize=10,
         )
 
         self._draw_imu(self.acc_ax, relative_ms, imu[:, :3], "Accelerometer", "acc")
@@ -169,6 +171,10 @@ class SampleBrowser:
             ax.plot(time_ms, values[:, axis], marker=".", color=color, label="xyz"[axis])
         ax.axvspan(time_ms[0], -self.horizon_ms, color="tab:blue", alpha=.06)
         ax.axvspan(-self.horizon_ms, 0, color="tab:orange", alpha=.08)
+        ax.axvline(
+            time_ms[0], color="gray", linestyle="--", linewidth=1,
+            label="TPD zero (input frame 1)",
+        )
         ax.axvline(-self.horizon_ms, color="tab:green", linestyle=":", linewidth=1.5)
         ax.axvline(0, color="tab:purple", linestyle=":", linewidth=1.5)
         ax.axvline(time_ms[self.frame_index], color="black", linestyle="--", linewidth=1)

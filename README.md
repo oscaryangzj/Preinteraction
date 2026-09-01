@@ -13,7 +13,7 @@
 | `b4_late_fusion` | IMU、TPD 各自经过 CRNN，GRU 末态拼接后输入 MLP |
 | `b5_time_surface_residual` | endpoint 的 `[time-surface, TPD]` 双通道经小型 2D-CNN，对冻结的 `b1_imu` logit 做有界修正 |
 
-IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU。B5 的 time-surface 只使用当前 15 帧窗口内原生 TPD 上升沿，窗口外为零，衰减常数来自 `data.tpd_time_surface_tau_ms`；当前 TPD endpoint 继续使用训练集 P99 归一化。
+IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU。当前 CSV 的 TPD 是一阶差分；每个 15 帧样本把第一帧作为零，分别重建每个 taxel 的相对 level。B5 的 time-surface 基于重建后的 level 上升沿，衰减常数来自 `data.tpd_time_surface_tau_ms`；TPD endpoint 继续使用训练集 P99 归一化。
 
 ## 数据
 
@@ -34,9 +34,9 @@ tpd_0, ..., tpd_<tpd_total-1>
 
 输入规则：
 
-- IMU 约 100 Hz，TPD 约 67 Hz；acc、gyro、TPD 分别 backward-as-of 到同一条 67 Hz 时间轴，再组成严格逐帧对齐的 15 帧双流窗口。
+- IMU 约 100 Hz，TPD 约 67 Hz；acc、gyro 分别 backward-as-of 到同一条 67 Hz 时间轴。TPD 先在原生时间轴按样本前缀累计，再查询同一时间轴，组成严格逐帧对齐的 15 帧双流窗口。
 - 对齐结果保留统一时间轴及三路 source timestamp，保证每个来源时刻都不晚于对应查询时刻。
-- TPD 是 `raw-baseline`，执行 `D<=sensor.tpd_noise → 0`，不再减一次阈值。
+- 每个样本以自己的第一个对齐帧为零；对每个 taxel 独立累计满足 `first_frame_time < t <= query` 的完整 signed 一阶差分。重建结果是该 taxel 相对样本首帧的 level 变化，不是可辨识的绝对 raw；重建阶段不做阈值或裁剪。
 - IMU 只用训练集拟合各通道 mean/std；TPD 使用训练集非零值的全局 P99 缩放并截断至 `[0,3]`，所有 taxel 共用一个尺度，噪声零值保持为零。
 - B5 在每个 horizon 先训练并冻结同一次运行的 `b1_imu`，再只训练双通道 2D-CNN、gate 和残差 head；单独选择 B5 时会自动先运行 B1。
 
@@ -75,13 +75,13 @@ python main.py \
   --horizons 100
 ```
 
-逐样本、逐帧查看模型裁剪出的原始 IMU 和阈值处理后 TPD：
+逐样本、逐帧查看模型裁剪出的原始 IMU 和以样本第一帧为零重建的 TPD：
 
 ```bash
 python -m viz_data.viz_samples Dataset_Preinteraction/001/fused_native_events.csv --horizon 100
 ```
 
-左右方向键切换帧，上下方向键切换样本；也可以使用窗口底部按钮。青色框表示配置定义的右下目标区域。使用 `--output snapshot.png` 可只保存指定画面，不打开交互窗口。
+左右方向键切换帧，上下方向键切换样本；也可以使用窗口底部按钮。热图红色表示正累计值、蓝色表示负累计值；标题同时显示样本首帧零点与当前色阶。青色框表示配置定义的右下目标区域。使用 `--output snapshot.png` 可只保存指定画面，不打开交互窗口。
 
 绘制一个 CSV 中的全部真实 touch-down 落点和类别数量：
 
