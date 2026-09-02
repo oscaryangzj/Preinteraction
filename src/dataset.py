@@ -7,6 +7,7 @@ import numpy as np
 
 from .data_loader import Session, is_right_bottom_xy
 from .imu_utils import align_window
+from .tpd_trace import build_left_event_trace, fit_magnitude_scales
 
 
 @dataclass(frozen=True)
@@ -25,9 +26,11 @@ class Samples:
     imu: np.ndarray
     tpd: np.ndarray
     y: np.ndarray
+    tpd_traces: dict = field(default_factory=dict)
     touch_id: np.ndarray = None
     down_ms: np.ndarray = None
     endpoint_ms: np.ndarray = None
+    trace_scales: dict = field(default_factory=dict)
 
     def __len__(self):
         return len(self.y)
@@ -39,9 +42,11 @@ def _empty_samples(cfg):
         np.empty((0, data.window_frames, 6), np.float32),
         np.empty((0, data.window_frames, 1, sensor.tpd_rows, sensor.tpd_cols), np.float32),
         np.empty(0, np.float32),
+        {},
         np.empty(0, object),
         np.empty(0, np.float64),
         np.empty(0, np.float64),
+        {},
     )
 
 
@@ -119,6 +124,47 @@ def split_touch_anchors(anchors, cfg):
     return result
 
 
+def _b6_trace_specs(cfg):
+    """返回需要构建 tpd_traces 的 (model_name, left_cols, col_start, tau_ms) 列表。"""
+    result = []
+    for name in getattr(cfg.models, "names", ()):
+        if not name.startswith("b6_"):
+            continue
+        model_cfg = getattr(cfg.models, name, None)
+        if model_cfg is None or not hasattr(model_cfg, "left_cols"):
+            continue
+        left_cols = int(model_cfg.left_cols)
+        col_start = int(getattr(model_cfg, "col_start", 0))
+        tau_ms = float(getattr(model_cfg, "trace_tau_ms", 100.0))
+        result.append((name, left_cols, col_start, tau_ms))
+    return result
+
+
+def _build_per_sample_traces(anchors, horizon_ms, cfg, tpd_rows):
+    """对每个 anchor 调用 build_left_event_trace，返回 {name: np.ndarray([N, T, 4, H, W])}。"""
+    specs = _b6_trace_specs(cfg)
+    if not specs:
+        return {}
+    buckets = {name: [] for name, *_ in specs}
+    for anchor in anchors:
+        endpoint_ms = anchor.down_ms - horizon_ms
+        window = align_window(anchor.session, endpoint_ms, cfg)
+        if window is None:
+            raise RuntimeError(
+                f"已验证的 touch 窗口无法再次对齐: {anchor.touch_id}, h={horizon_ms}"
+            )
+        for name, left_cols, col_start, tau_ms in specs:
+            trace = build_left_event_trace(
+                anchor.session, window.time_ms, left_cols, tau_ms, tpd_rows,
+                col_start=col_start,
+            )
+            buckets[name].append(np.stack([
+                trace.positive, trace.negative,
+                trace.positive_recency, trace.negative_recency,
+            ], axis=1))
+    return {name: np.stack(arrays) for name, arrays in buckets.items() if arrays}
+
+
 def build_samples(anchors, horizon_ms, cfg):
     """在真实 down 前 horizon_ms 结束窗口，并用真实落点生成类别。"""
     if horizon_ms not in cfg.data.horizons_ms:
@@ -135,10 +181,12 @@ def build_samples(anchors, horizon_ms, cfg):
         imu.append(window.imu)
         tpd.append(window.tpd)
     sensor = cfg.sensor
+    tpd_traces = _build_per_sample_traces(anchors, horizon_ms, cfg, sensor.tpd_rows)
     return Samples(
         np.stack(imu),
         np.stack(tpd).reshape(-1, cfg.data.window_frames, 1, sensor.tpd_rows, sensor.tpd_cols),
         np.asarray([anchor.label for anchor in anchors], np.float32),
+        tpd_traces,
         np.asarray([anchor.touch_id for anchor in anchors], object),
         np.asarray([anchor.down_ms for anchor in anchors], np.float64),
         np.asarray([anchor.down_ms - horizon_ms for anchor in anchors], np.float64),
@@ -146,15 +194,38 @@ def build_samples(anchors, horizon_ms, cfg):
 
 
 def normalize(train, val, test):
-    """只用 train 拟合尺度；TPD 共用 P99，保留空间幅值和噪声零值。"""
+    """只用 train 拟合尺度；TPD 共用 P99，保留空间幅值和噪声零值。
+    B6 trace path 仅缩放 magnitude 通道，recency 保留 [0,1]。"""
     mean = train.imu.mean(axis=(0, 1), keepdims=True)
     std = train.imu.std(axis=(0, 1), keepdims=True)
     std[std < 1e-6] = 1
     active = train.tpd[train.tpd > 0]
     tpd_scale = max(float(np.percentile(active, 99)), 1.0) if active.size else 1.0
-    for data in (train, val, test):
-        data.imu = ((data.imu - mean) / std).astype(np.float32)
-        data.tpd = np.clip(data.tpd / tpd_scale, 0, 3).astype(np.float32)
+    train.imu = ((train.imu - mean) / std).astype(np.float32)
+    val.imu = ((val.imu - mean) / std).astype(np.float32)
+    test.imu = ((test.imu - mean) / std).astype(np.float32)
+    train.tpd = np.clip(train.tpd / tpd_scale, 0, 3).astype(np.float32)
+    val.tpd = np.clip(val.tpd / tpd_scale, 0, 3).astype(np.float32)
+    test.tpd = np.clip(test.tpd / tpd_scale, 0, 3).astype(np.float32)
+
+    train.trace_scales = train.trace_scales or {}
+    val.trace_scales = val.trace_scales or {}
+    test.trace_scales = test.trace_scales or {}
+    train.tpd_traces = train.tpd_traces or {}
+    val.tpd_traces = val.tpd_traces or {}
+    test.tpd_traces = test.tpd_traces or {}
+    for name in train.tpd_traces:
+        chan01 = train.tpd_traces[name][:, :, 0:2]
+        pos_scale, neg_scale = fit_magnitude_scales(chan01)
+        for data in (train, val, test):
+            if name not in data.tpd_traces:
+                raise ValueError(f"{name} 的 B6 trace 在某个 split 中缺失")
+            t = data.tpd_traces[name]
+            t = t.copy()
+            t[:, :, 0] /= pos_scale
+            t[:, :, 1] /= neg_scale
+            data.tpd_traces[name] = t.astype(np.float32)
+            data.trace_scales[name] = (pos_scale, neg_scale)
     return train, val, test
 
 

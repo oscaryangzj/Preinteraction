@@ -92,7 +92,7 @@ class SampleBrowser:
         lookahead = np.arange(endpoint_ms + step, anchor.down_ms, step)
         lookahead = lookahead[lookahead < anchor.down_ms - 1e-6]
         grid = np.r_[input_grid, lookahead, anchor.down_ms]
-        window = align_times(anchor.session, grid, self.cfg, input_grid[0])
+        window = align_times(anchor.session, grid, self.cfg)
         if window is None:
             raise ValueError(f"无法把可视化序列延伸到 touch-down: {anchor.touch_id}")
         self._display_cache[self.sample_index] = window

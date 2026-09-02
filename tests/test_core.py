@@ -40,7 +40,20 @@ def _cfg():
         channels=(4, 4, 4), dilations=(1, 2, 4), kernel_size=3,
         gru_hidden=4, dropout=0.0,
     )
-    models = SimpleNamespace(**{name: SimpleNamespace(**model) for name in NAMES})
+    b6_model = dict(
+        left_cols=6, col_start=0, trace_tau_ms=100,
+        spatial_channels=4, trace_hidden=4, fusion_hidden=4,
+        dropout=0.0,
+    )
+    b6_right_model = dict(b6_model); b6_right_model["col_start"] = 12
+    models_dict = {name: SimpleNamespace(**model) for name in NAMES
+                   if not name.startswith("b6_")}
+    for name in NAMES:
+        if name == "b6_causal_left_trace_residual":
+            models_dict[name] = SimpleNamespace(**b6_model)
+        if name == "b6_causal_right_trace_residual":
+            models_dict[name] = SimpleNamespace(**b6_right_model)
+    models = SimpleNamespace(**models_dict)
     return SimpleNamespace(
         project=SimpleNamespace(seed=42), sensor=load_config().sensor,
         data=data, models=models,
@@ -186,7 +199,11 @@ def test_all_models_and_training():
     cfg = _cfg(); frames, total = cfg.data.window_frames, cfg.sensor.tpd_total
     imu = torch.randn(3, frames, 6)
     tpd = torch.randn(3, frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
+    trace_left = torch.randn(3, frames, 4, cfg.sensor.tpd_rows, 6)
     for name in NAMES:
+        if name.startswith("b6_"):
+            assert build_model(name, cfg)(imu, trace_left).shape == (3,)
+            continue
         assert build_model(name, cfg)(imu, tpd).shape == (3,)
     tpd_model = build_model("b2_tpd", cfg)
     assert tpd_model.tpd_encoder.cnn[-1].output_size == (5, 3)

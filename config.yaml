@@ -6,6 +6,8 @@ project:
 sensor:
   screen_width: 1216
   screen_height: 2688
+#  screen_width: 374.15384615384613
+#  screen_height: 827.0769230769231
   tpd_rows: 40
   tpd_cols: 18
   tpd_total: 720
@@ -16,6 +18,7 @@ sensor:
 data:
   csv_name: fused_native_events.csv
   subjects: ["001", "002", "003"]
+# subjects: ["001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020"]
   sample_rate_hz: 67
   window_frames: 15
   horizons_ms: [100, 150, 200]
@@ -28,7 +31,7 @@ data:
     test: 0.15
 
 models:
-  names: [b1_imu, b2_tpd, b4_late_fusion]
+  names: [b1_imu, b2_tpd, b4_late_fusion, b6_causal_left_trace_residual, b6_causal_right_trace_residual]
 
   # B1：仅 IMU
   b1_imu:
@@ -62,6 +65,36 @@ models:
     dilations: [1, 2, 4]
     kernel_size: 3
     gru_hidden: 64
+    dropout: 0.1
+    epochs: 50
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 8
+
+  # B6 left：冻结 B1 + 余迹门控修正；左侧前 6 列
+  b6_causal_left_trace_residual:
+    left_cols: 6
+    col_start: 0
+    trace_tau_ms: 100
+    spatial_channels: 16
+    trace_hidden: 32
+    fusion_hidden: 32
+    dropout: 0.1
+    epochs: 50
+    batch_size: 128
+    lr: 0.001
+    weight_decay: 0.0001
+    patience: 8
+
+  # B6 right：结构与左版完全相同，列切片镜像到右侧 6 列
+  b6_causal_right_trace_residual:
+    left_cols: 6
+    col_start: 12
+    trace_tau_ms: 100
+    spatial_channels: 16
+    trace_hidden: 32
+    fusion_hidden: 32
     dropout: 0.1
     epochs: 50
     batch_size: 128

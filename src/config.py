@@ -52,8 +52,19 @@ def load_config(path="config.yaml"):
         if not hasattr(models, name):
             raise ConfigError(f"models.names 中的 {name} 没有对应配置")
         model = getattr(models, name)
-        if len(model.channels) != len(model.dilations):
-            raise ConfigError(f"models.{name}.channels 与 dilations 长度必须一致")
         if model.epochs <= 0 or model.batch_size <= 0 or model.patience <= 0:
             raise ConfigError(f"models.{name} 的 epochs、batch_size、patience 必须为正数")
+        if name.startswith("b6_"):
+            if model.left_cols < 1 or model.left_cols > s.tpd_cols:
+                raise ConfigError(f"models.{name}.left_cols 必须在 [1, tpd_cols]")
+            if model.col_start < 0 or model.col_start + model.left_cols > s.tpd_cols:
+                raise ConfigError(f"models.{name}.col_start+left_cols 超出 tpd_cols")
+            if model.trace_tau_ms <= 0:
+                raise ConfigError(f"models.{name}.trace_tau_ms 必须为正")
+            for attr in ("spatial_channels", "trace_hidden", "fusion_hidden"):
+                if getattr(model, attr) <= 0:
+                    raise ConfigError(f"models.{name}.{attr} 必须为正")
+            continue
+        if len(model.channels) != len(model.dilations):
+            raise ConfigError(f"models.{name}.channels 与 dilations 长度必须一致")
     return cfg

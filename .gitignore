@@ -7,3 +7,4 @@ output/
 Dataset_Preinteraction/
 Dataset_Synthetic/
 .DS_Store
+tests/
