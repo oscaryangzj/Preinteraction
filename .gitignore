@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .idea/
 output/
+runs/
 Dataset_Preinteraction/
 Dataset_Synthetic/
 .DS_Store
