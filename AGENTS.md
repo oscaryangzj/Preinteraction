@@ -4,6 +4,8 @@
 
 conda activate Preinteraction
 
+动 git 版本之前需要向我确认
+
 ## 目标
 
 - 使用点击前的 IMU 和 TPD 信号研究、预测触摸方向。

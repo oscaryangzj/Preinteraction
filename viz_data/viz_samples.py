@@ -104,13 +104,13 @@ class SampleBrowser:
             return self._display_cache[self.sample_index]
         data = self.cfg.data
         anchor = self.anchors[self.sample_index]
-        step = 1000.0 / data.sample_rate_hz
+        step = float(data.sample_interval_ms)
         endpoint_ms = anchor.down_ms - self.horizon_ms
         input_grid = endpoint_ms - np.arange(data.window_frames - 1, -1, -1) * step
         lookahead = np.arange(endpoint_ms + step, anchor.down_ms, step)
         lookahead = lookahead[lookahead < anchor.down_ms - 1e-6]
         grid = np.r_[input_grid, lookahead, anchor.down_ms]
-        window = align_times(anchor.session, grid, self.cfg, apply_tpd_noise=False)
+        window = align_times(anchor.session, grid, self.cfg)
         if window is None:
             raise ValueError(f"无法把可视化序列延伸到 touch-down: {anchor.touch_id}")
         self._display_cache[self.sample_index] = window

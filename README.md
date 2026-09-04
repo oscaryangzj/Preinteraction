@@ -1,6 +1,6 @@
 # PreInteraction 二分类实验
 
-目标：左手持机时，仅使用真实 `touch/down` 前 100/150/200 ms 及更早的 IMU 与完整 TPD 网格，判断该触点是否位于 `sensor.target_row/target_col` 定义的右下目标区域。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
+目标：使用真实 `touch/down` 前的 IMU 与完整 TPD 网格，分别预测触摸的左右、上下方向。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
 
 当前保留两个单模态消融和一个双路后融合实验：
 
@@ -26,6 +26,13 @@ IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 
 python -m scripts.fuse_native_events Dataset_Preinteraction/zijianyang --config config.yaml
 ```
 
+如果本次采集使用了固定握持方式，可显式记录：
+
+```bash
+python -m scripts.fuse_native_events Dataset_Preinteraction/zijianyang \
+  --config config.yaml --grip-style wrap
+```
+
 脚本读取 `imu_continuous.csv`、`diffdata_continuous.jsonl` 和
 `collection_run_metadata.json`，保留原生时间戳与 TPD 正负差分，不执行重采样。
 TPD 尺寸统一读取 `config.yaml`；如果原始主矩阵尺寸与配置不一致，脚本会直接报错。
@@ -41,20 +48,20 @@ tpd_0, ..., tpd_<tpd_total-1>
 
 输入规则：
 
-- IMU 约 100 Hz，TPD 约 67 Hz；acc、gyro、TPD 分别 backward-as-of 到同一条 67 Hz 时间轴，再组成严格逐帧对齐的 15 帧双流窗口。
+- acc、gyro、TPD 都在预测截止点内线性插值到配置定义的15ms时间轴；尾部无右邻居时使用不超过最大年龄的最后历史值。
 - 对齐结果保留统一时间轴及三路 source timestamp，保证每个来源时刻都不晚于对应查询时刻。
-- TPD 是 `raw-baseline`，执行 `D<=sensor.tpd_noise → 0`，不再减一次阈值。
-- IMU 只用训练集拟合各通道 mean/std；TPD 使用训练集非零值的全局 P99 缩放并截断至 `[0,3]`，所有 taxel 共用一个尺度，噪声零值保持为零。
+- TPD 是有符号的 `raw-baseline`，不执行噪声阈值、前缀累加或正负拆通道。
+- IMU只用训练集拟合各通道mean/std；TPD使用训练集`abs(TPD)`的全局P99缩放并截断至`[-3,3]`。
 
 采样与标签规则：
 
 - 只使用 `event_type=touch` 且 `touch_phase=down` 的真实触摸事件。
 - 在同一 session 内，当前 down 与前一个原始 down 至少相隔 `min_touch_down_interval_ms=500`。
-- 对每个 down，在 `down-horizon` 结束窗口并向前取 15 帧；所有传感器都严格 backward-as-of，不使用未来帧。
+- 对每个 down，在 `down-horizon` 结束窗口并向前取 15 帧；原始来源时间不得晚于预测截止点。
 - 只有能同时构建 100/150/200 ms 三个窗口的 touch 才进入数据集。
-- 直接用真实 `touch_x/touch_y` 判断右下目标区，不再用 TPD 强响应筛样本或生成标签。
-- `001/002/003` 的有效 touch 按 touch ID 和类别分层随机划分为 70%/15%/15%；同一个 touch 的三个 horizon 永远属于同一集合。
-- 随机种子来自 `project.seed`；每次运行把实际划分保存到 `output/touch_split.csv`。
+- 直接用真实 `touch_x/touch_y` 和屏幕中线生成左右、上下标签。
+- 有效 touch 按四象限分层随机划分为 70%/15%/15%；同一个 touch 的两个任务和多个 horizon 永远属于同一集合。
+- 随机种子来自 `project.seed`；每次运行把配置、Git commit、划分、逐轮loss和指标保存到 `runs/E001/<run_id>/`。
 
 因此当前 Precision/Recall 的条件是“未来存在一次合格的真实 touch/down”。负类表示触摸落在其他区域，不是无触摸背景；当前随机划分也不代表对未见过被试者的泛化性能。
 
@@ -73,7 +80,7 @@ python main.py
 python main.py --models b1_imu b4_late_fusion --horizons 100 150
 ```
 
-逐样本、逐帧查看模型裁剪出的原始 IMU 和阈值处理后 TPD：
+逐样本、逐帧查看模型对齐后的 IMU 和 signed TPD：
 
 ```bash
 python -m viz_data.viz_samples Dataset_Preinteraction/001/fused_native_events.csv --horizon 100
@@ -93,16 +100,19 @@ python -m viz_data.viz_touch_points Dataset_Preinteraction/001/fused_native_even
 输出：
 
 ```text
-output/
+runs/E001/<run_id>/
 ├── metrics.csv
-├── touch_split.csv
-├── checkpoints/<model>_h<h>.pt
+├── split.csv
+├── history.csv
+├── config.yaml
+├── git.txt
+├── checkpoints/<task>_<model>_h<h>.pt
 └── figures/
     ├── <model>_h<h>.png
     └── <model>_h<h>_touch_predictions.png
 ```
 
-`metrics.csv` 包含 Precision、Recall、F1、PR-AUC、ROC-AUC、混淆矩阵和 batch=1 推理 p95。模型用 validation 早停并选择最大 F1 阈值，test 只使用冻结阈值。每张 `touch_predictions` 图使用深绿色表示分类正确的真实触点，红色表示分类错误的真实触点。
+`metrics.csv` 包含 Accuracy、Balanced Accuracy、Precision、Recall、F1、PR-AUC、ROC-AUC、混淆矩阵和 batch=1 推理 p95。模型用 validation 早停并选择最大 F1 阈值，test 只使用冻结阈值。每张 `touch_predictions` 图使用深绿色表示分类正确的真实触点，红色表示分类错误的真实触点。
 
 ## 测试
 

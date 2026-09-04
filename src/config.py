@@ -33,12 +33,14 @@ def load_config(path="config.yaml"):
     s, d, models = cfg.sensor, cfg.data, cfg.models
     if s.tpd_rows * s.tpd_cols != s.tpd_total:
         raise ConfigError("sensor.tpd_total 必须等于 tpd_rows * tpd_cols")
-    if s.screen_width <= 0 or s.screen_height <= 0 or s.tpd_noise < 0:
-        raise ConfigError("屏幕尺寸必须为正数，TPD 噪声阈值不能为负数")
+    if s.screen_width <= 0 or s.screen_height <= 0:
+        raise ConfigError("屏幕尺寸必须为正数")
     if not 0 < s.target_row <= 1 or not 0 < s.target_col <= 1:
         raise ConfigError("sensor.target_row/target_col 必须在 (0,1] 内")
-    if d.sample_rate_hz <= 0 or d.window_frames < 2:
-        raise ConfigError("sample_rate_hz 必须>0，window_frames 必须>=2")
+    if d.sample_interval_ms <= 0 or d.window_frames < 2:
+        raise ConfigError("sample_interval_ms 必须>0，window_frames 必须>=2")
+    if not d.tasks or set(d.tasks) - {"horizontal", "vertical"}:
+        raise ConfigError("data.tasks 只能包含 horizontal 和 vertical")
     if not d.subjects or len(set(d.subjects)) != len(d.subjects):
         raise ConfigError("data.subjects 必须非空且不能重复")
     if not d.horizons_ms or any(h <= 0 for h in d.horizons_ms):

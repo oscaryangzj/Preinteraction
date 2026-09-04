@@ -29,6 +29,7 @@ class Session:
     tpd: np.ndarray
     touch_down_t: np.ndarray
     touch_down_xy: np.ndarray
+    grip_style: str = "unknown"
 
 
 def _numeric(frame, columns, name):
@@ -100,10 +101,12 @@ def load_subject(csv_path, subject, sensor):
                 raise DataSchemaError(
                     f"{path} 的 touch/down 流有 {int((~valid).sum())} 个坐标超出屏幕范围"
                 )
+        grip_values = group.get("grip_style", pd.Series("unknown", index=group.index)).dropna().astype(str)
+        grip_style = grip_values.iloc[0].strip().lower() if len(grip_values) else "unknown"
         result.append(Session(
             str(subject), str(sid),
             *streams["acc"], *streams["gyro"], *streams["tpd"],
-            touch_t, touch_xy,
+            touch_t, touch_xy, grip_style,
         ))
     return result
 

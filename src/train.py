@@ -1,4 +1,5 @@
 """BCE 训练、早停、validation 选阈值、test 评估。"""
+import csv
 import time
 
 import numpy as np
@@ -6,6 +7,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from .data_loader import is_right_bottom_xy
 from .evaluation import best_threshold, binary_metrics, sigmoid
 from .models import build_model
 
@@ -76,9 +78,11 @@ def train_model(model, train, val, cfg, device):
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
 
     best_loss, best_state, stale = float("inf"), None, 0
+    history = []
     for epoch in range(1, cfg.epochs + 1):
         train_loss = run_epoch(model, train_loader, criterion, device, optimizer)
         val_loss = run_epoch(model, val_loader, criterion, device)
+        history.append({"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss})
         if val_loss < best_loss - 1e-6:
             best_loss, stale = val_loss, 0
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
@@ -89,6 +93,7 @@ def train_model(model, train, val, cfg, device):
         if stale >= cfg.patience:
             break
     model.load_state_dict(best_state)
+    model.training_history = history
     return model
 
 
@@ -115,16 +120,45 @@ def run_experiment(name, horizon, data, cfg):
     device = resolve_device(cfg.train.device)
     model = build_model(name, cfg).to(device)
     model = train_model(model, data["train"], data["val"], train_cfg, device)
+    history_path = cfg.output_dir / "history.csv"
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    fields = ("task", "model", "horizon", "epoch", "train_loss", "val_loss")
+    write_header = not history_path.exists()
+    with history_path.open("a", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        if write_header:
+            writer.writeheader()
+        for item in model.training_history:
+            writer.writerow({"task": data["test"].task, "model": name, "horizon": horizon, **item})
     val_p = predict(model, data["val"], train_cfg.batch_size, device)
     threshold = best_threshold(data["val"].y, val_p)
     test_p = predict(model, data["test"], train_cfg.batch_size, device)
     row = {
-        "model": name, "horizon": horizon,
+        "model": name, "task": data["test"].task, "horizon": horizon,
         **binary_metrics(data["test"].y, test_p, threshold),
         "latency_p95_ms": latency_p95(model, data["test"], device),
     }
-    path = cfg.output_dir / "checkpoints" / f"{name}_h{horizon}.pt"
+    # 握持方式是分析字段，不参与模型输入；没有标注时记录为空。
+    for style in ("wrap", "bottom"):
+        grip = data["test"].grip_style
+        if grip is None or data["test"].touch_x is None or data["test"].touch_y is None:
+            row[f"right_bottom_{style}_n"] = 0
+            row[f"right_bottom_{style}_recall"] = float("nan")
+            continue
+        mask = np.asarray(grip) == style
+        mask &= np.asarray([
+            is_right_bottom_xy(x, y, cfg.sensor)
+            for x, y in zip(data["test"].touch_x, data["test"].touch_y)
+        ])
+        row[f"right_bottom_{style}_n"] = int(mask.sum())
+        row[f"right_bottom_{style}_recall"] = (
+            float(np.mean(test_p[mask] >= threshold)) if mask.any() else float("nan")
+        )
+    path = cfg.output_dir / "checkpoints" / f"{data['test'].task}_{name}_h{horizon}.pt"
     path.parent.mkdir(parents=True, exist_ok=True)
     state = {key: value.detach().cpu() for key, value in model.state_dict().items()}
-    torch.save({"model_name": name, "horizon": horizon, "model": state, "threshold": threshold}, path)
+    torch.save({
+        "model_name": name, "task": data["test"].task, "horizon": horizon,
+        "model": state, "threshold": threshold,
+    }, path)
     return row, test_p

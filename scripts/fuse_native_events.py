@@ -14,6 +14,7 @@ BASE_FIELDS = (
     "collection_run_id", "session_id", "event_type", "source_timestamp_ms",
     "source_sequence", "x", "y", "z", "touch_phase", "touch_x", "touch_y",
     "screen_width", "screen_height", "orientation",
+    "grip_style",
 )
 
 
@@ -30,7 +31,7 @@ def _tpd_grid(raw):
     return rows
 
 
-def fuse(input_dir, output=None, config="config.yaml"):
+def fuse(input_dir, output=None, config="config.yaml", grip_style=None):
     input_dir = Path(input_dir)
     output = Path(output) if output else input_dir / "fused_native_events.csv"
     sensor = load_config(config).sensor
@@ -47,6 +48,7 @@ def fuse(input_dir, output=None, config="config.yaml"):
         "screen_width": screen["physicalWidthPx"],
         "screen_height": screen["physicalHeightPx"],
         "orientation": screen.get("orientation", ""),
+        "grip_style": str(grip_style or metadata.get("gripStyle", "unknown")).lower(),
     }
 
     events = []
@@ -128,8 +130,9 @@ def main():
     parser.add_argument("input_dir", type=Path, help="单次采集目录")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
+    parser.add_argument("--grip-style", choices=("wrap", "bottom", "unknown"), default=None)
     args = parser.parse_args()
-    fuse(args.input_dir, args.output, args.config)
+    fuse(args.input_dir, args.output, args.config, args.grip_style)
 
 
 if __name__ == "__main__":

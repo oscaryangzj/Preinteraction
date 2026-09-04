@@ -15,20 +15,17 @@
 
 - `scripts/fuse_native_events.py` 将原始 IMU、TPD 和 touch 文件合并为 `fused_native_events.csv`，不做重采样或归一化。
 - 以 `touch_down - horizon` 为窗口终点，horizon 为 100、150、200 ms。
-- 使用约 67 Hz、15 帧查询时间轴，通过 backward-as-of 取得最近的 acc、gyro 和 TPD。
-- 当前 TPD 路径只保留 `D > sensor.tpd_noise`，会丢弃负值和较小正值。
-- 当前标签是“触点是否位于右下目标区域”，还不是左/右、上/下两个任务。
-- 当前按 touch 和右下标签随机分成 train/val/test；同一 touch 的不同 horizon 使用同一划分。
-- IMU 均值和标准差、TPD P99 都只从 train 计算。
+- 当前实现以 `sample_interval_ms=15` 建立15帧时间轴，使用截止点内的线性插值；尾部无右邻居时保持最后历史值。
+- 当前 TPD 保留全部有符号 `raw - baseline`，不使用 `tpd_noise`。
+- 当前分别生成 `horizontal`（左/右）和 `vertical`（上/下）标签。
+- 当前按四象限分层划分 train/val/test；同一 touch 的不同任务和 horizon 复用同一划分。
+- IMU逐轴标准化、TPD按 `abs(TPD)` 的P99缩放，都只从 train 计算。
 
-## 下一步目标（尚未实现）
+## 当前实现约束
 
-- 以 `touch_down - horizon` 为预测截止点，建立严格间隔 15 ms 的 15 帧时间轴。
-- 截止点之后的原始数据一律不用。时间轴内部线性插值；尾部缺少右邻居时使用不超过配置最大年龄的最后历史值。
-- TPD保持单通道有符号 `raw - baseline`，不累加、不拆正负通道、不使用噪声阈值。
-- 分别构建左/右和上/下二分类，使用真实触点和屏幕中线生成标签。
-- IMU、TPD和融合实验必须复用相同样本与划分。
-- IMU用train逐轴标准化；TPD用train的 `abs(TPD)` P99统一缩放并保留符号。
+- 所有原始来源时间不得晚于预测截止点；插值不能跨越超过配置上限的采样断层。
+- 每个任务分别运行 IMU、TPD、IMU+TPD 三个模型，结果写入独立 run 目录。
+- `grip_style` 只用于右下样本子组分析，不作为模型输入或预测目标。
 
 ## 尚待确认
 

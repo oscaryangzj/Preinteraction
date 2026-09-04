@@ -9,16 +9,17 @@ sensor:
   tpd_rows: 34
   tpd_cols: 21
   tpd_total: 714
-  tpd_noise: 30
   target_row: 0.25
   target_col: 0.40
 
 data:
   csv_name: fused_native_events.csv
-  subjects: ["001", "002", "003"]
-  sample_rate_hz: 67
+  # subjects: ["001", "002", "003"]
+  subjects: ["bottom_ld_session_01_yzj", "bottom_lu_session_01_yzj", "bottom_rd_session_01_yzj", "bottom_ru_session_01_yzj"]
+  sample_interval_ms: 15
   window_frames: 15
   horizons_ms: [100, 150, 200]
+  tasks: [horizontal, vertical]
   min_touch_down_interval_ms: 500
   imu_max_age_ms: 40
   tpd_max_age_ms: 40

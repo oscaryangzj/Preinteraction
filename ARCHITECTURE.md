@@ -7,8 +7,8 @@
 → scripts/fuse_native_events.py：合并 IMU、TPD主矩阵和 touch 原生事件
 → fused_native_events.csv
 → src/data_loader.py：按用户和 session 拆分传感器流
-→ src/imu_utils.py：按查询时刻因果对齐
-→ src/dataset.py：以 touch_down 取窗、生成右下标签、划分和归一化
+→ src/imu_utils.py：以预测截止点为界插值到15ms时间轴
+→ src/dataset.py：以 touch_down 取窗、生成左右/上下标签、划分和归一化
 → src/models/models.py：IMU、TPD、后融合模型
 → src/train.py：训练、早停、预测和 checkpoint
 → src/evaluation.py：阈值与二分类指标
@@ -21,11 +21,11 @@
 - `b2_tpd`：逐帧 2D CNN + 单向 GRU。
 - `b4_late_fusion`：拼接 IMU 和 TPD 编码向量后分类。
 
-当前输出统一写入 `output/`，同名运行可能互相覆盖。
+当前运行入口写入 `runs/E001/<run_id>/`，保存配置、Git commit、划分、逐轮 loss、指标和 checkpoint。
 
-## E001 方向信号诊断方案（尚未实现）
+## E001 方向信号诊断方案（当前实现）
 
-本轮目的不是寻找最复杂的模型，而是公平比较 IMU、TPD 和融合数据对左/右、上/下方向的预测能力。以下内容是待实现方案，不代表当前代码行为。
+本轮目的不是寻找最复杂的模型，而是公平比较 IMU、TPD 和融合数据对左/右、上/下方向的预测能力。
 
 ### 样本与对齐
 

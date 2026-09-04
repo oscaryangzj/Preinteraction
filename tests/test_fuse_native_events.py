@@ -44,7 +44,7 @@ def test_fuse_native_events(tmp_path):
         "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8"
     )
 
-    output, shape, counts = fuse(tmp_path, config=CONFIG)
+    output, shape, counts = fuse(tmp_path, config=CONFIG, grip_style="wrap")
     with output.open(newline="", encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
 
@@ -56,3 +56,4 @@ def test_fuse_native_events(tmp_path):
     assert f"tpd_{sensor.tpd_total}" not in tpd
     touch = next(row for row in rows if row["event_type"] == "touch")
     assert (touch["touch_phase"], touch["touch_x"], touch["touch_y"]) == ("down", "80", "150")
+    assert touch["grip_style"] == "wrap"

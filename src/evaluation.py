@@ -35,6 +35,9 @@ def binary_metrics(y, p, threshold):
     precision = tp / max(tp + fp, 1)
     recall = tp / max(tp + fn, 1)
     f1 = 2 * precision * recall / max(precision + recall, 1e-12)
+    accuracy = (tp + tn) / max(len(y), 1)
+    tpr_scalar = tp / max(tp + fn, 1)
+    tnr = tn / max(tn + fp, 1)
 
     pr, rc, _ = pr_curve(y, p)
     pr_auc = float(np.sum(np.diff(np.r_[0.0, rc]) * pr))
@@ -45,7 +48,9 @@ def binary_metrics(y, p, threshold):
     fpr = np.r_[0.0, fp_all[last] / max(int((y == 0).sum()), 1)]
     return {
         "threshold": float(threshold), "precision": precision, "recall": recall,
-        "f1": f1, "pr_auc": pr_auc,
+        "f1": f1, "accuracy": accuracy,
+        "balanced_accuracy": (tpr_scalar + tnr) / 2,
+        "pr_auc": pr_auc,
         "roc_auc": float(np.sum(np.diff(fpr) * (tpr[:-1] + tpr[1:]) / 2)),
         "tn": tn, "fp": fp, "fn": fn, "tp": tp,
         "n_pos": int(y.sum()), "n_neg": int((y == 0).sum()),
