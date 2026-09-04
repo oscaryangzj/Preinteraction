@@ -31,11 +31,9 @@ data:
 models:
   names: [b1_imu, b2_tpd, b4_late_fusion]
 
-  # B1：仅 IMU
+  # B1：逐帧 IMU 投影 + 单向 GRU
   b1_imu:
-    channels: [32, 64, 64]
-    dilations: [1, 2, 4]
-    kernel_size: 3
+    frame_dim: 32
     gru_hidden: 64
     dropout: 0.1
     epochs: 50
@@ -44,11 +42,9 @@ models:
     weight_decay: 0.0001
     patience: 8
 
-  # B2：仅 TPD，逐帧 2D-CNN + 单向 GRU
+  # B2：逐帧 TPD 2D-CNN + 单向 GRU
   b2_tpd:
-    channels: [32, 64, 64]
-    dilations: [1, 2, 4]
-    kernel_size: 3
+    frame_dim: 32
     gru_hidden: 64
     dropout: 0.1
     epochs: 50
@@ -57,11 +53,9 @@ models:
     weight_decay: 0.0001
     patience: 8
 
-  # B4：IMU 与 TPD 分别经过 CRNN，在 GRU 末态拼接后交给 MLP
+  # B4：逐帧拼接 IMU 与 TPD，再经过一个单向 GRU
   b4_late_fusion:
-    channels: [32, 64, 64]
-    dilations: [1, 2, 4]
-    kernel_size: 3
+    frame_dim: 32
     gru_hidden: 64
     dropout: 0.1
     epochs: 50

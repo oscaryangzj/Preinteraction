@@ -10,7 +10,6 @@ from src.dataset import Samples, TouchAnchor, build_samples, build_touch_anchors
 from src.evaluation import best_threshold, binary_metrics
 from src.imu_utils import align_times, align_window
 from src.models import NAMES, build_model
-from src.models.models import CausalConv
 
 
 def _cfg():
@@ -20,7 +19,7 @@ def _cfg():
         tasks=("horizontal", "vertical"), min_touch_down_interval_ms=500,
         split=SimpleNamespace(train=.7, val=.15, test=.15),
     )
-    model = dict(channels=(4, 4, 4), dilations=(1, 2, 4), kernel_size=3, gru_hidden=4, dropout=0.0)
+    model = dict(frame_dim=4, gru_hidden=4, dropout=0.0)
     models = SimpleNamespace(**{name: SimpleNamespace(**model) for name in NAMES})
     return SimpleNamespace(project=SimpleNamespace(seed=42), sensor=load_config().sensor,
                            data=data, models=models)
@@ -124,15 +123,13 @@ def test_all_models_and_training_interface():
     tpd = torch.randn(3, frames, 1, cfg.sensor.tpd_rows, cfg.sensor.tpd_cols)
     for name in NAMES:
         assert build_model(name, cfg)(imu, tpd).shape == (3,)
-
-
-def test_causal_convolution_does_not_use_future_steps():
-    layer = CausalConv(2, 3, kernel=3, dilation=2, dropout=0).eval()
-    x = torch.randn(1, 2, 15); changed = x.clone(); changed[:, :, 10:] += 1000
-    with torch.no_grad():
-        before, after = layer(x), layer(changed)
-    torch.testing.assert_close(before[:, :, :10], after[:, :, :10])
-
+    imu_model = build_model("b1_imu", cfg)
+    assert imu_model.gru.input_size == cfg.models.b1_imu.frame_dim
+    tpd_model = build_model("b2_tpd", cfg)
+    assert not any(isinstance(layer, torch.nn.AdaptiveAvgPool2d) for layer in tpd_model.modules())
+    assert tpd_model.gru.input_size == cfg.models.b2_tpd.frame_dim
+    fusion_model = build_model("b4_late_fusion", cfg)
+    assert fusion_model.gru.input_size == cfg.models.b4_late_fusion.frame_dim * 2
 
 def test_metrics_and_validation_threshold():
     y = np.array([0, 0, 1, 1]); p = np.array([.1, .2, .8, .9])

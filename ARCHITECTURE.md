@@ -9,7 +9,7 @@
 → src/data_loader.py：按用户和 session 拆分传感器流
 → src/imu_utils.py：以预测截止点为界插值到15ms时间轴
 → src/dataset.py：以 touch_down 取窗、生成左右/上下标签、划分和归一化
-→ src/models/models.py：IMU、TPD、后融合模型
+→ src/models/models.py：IMU、TPD、逐帧融合模型
 → src/train.py：训练、早停、预测和 checkpoint
 → src/evaluation.py：阈值与二分类指标
 → main.py：组织完整实验并调用 viz_data/ 生成图片
@@ -17,13 +17,13 @@
 
 当前模型：
 
-- `b1_imu`：因果 1D CNN + 单向 GRU。
-- `b2_tpd`：逐帧 2D CNN + 单向 GRU。
-- `b4_late_fusion`：拼接 IMU 和 TPD 编码向量后分类。
+- `b1_imu`：逐帧 `Linear(6→frame_dim)` + 单向 GRU。
+- `b2_tpd`：逐帧 2D CNN（两次 `ceil_mode` 池化）+ 投影 + 单向 GRU。
+- `b4_late_fusion`：两路逐帧特征拼成 `[B, 15, 2*frame_dim]`，再经过一个单向 GRU。
 
 当前运行入口写入 `runs/E001/<run_id>/`，保存配置、Git commit、划分、逐轮 loss、指标和 checkpoint。
 
-## E001 方向信号诊断方案（当前实现）
+## E001 方向信号诊断方案（已实现）
 
 本轮目的不是寻找最复杂的模型，而是公平比较 IMU、TPD 和融合数据对左/右、上/下方向的预测能力。
 
@@ -56,44 +56,61 @@ TPD: [batch, 15, 1, sensor.tpd_rows, sensor.tpd_cols]
 - 两个任务分开训练，不共享输出头；同一个 touch 在所有任务、模态和 horizon 中使用同一数据划分。
 - 两种右下点击方式暂不作为预测目标，只作为 `wrap`、`bottom`、`unknown` 子组分别统计结果。
 
+### 模型公共配置
+
+```text
+frame_dim = 32
+gru_hidden = 64
+```
+
+`frame_dim` 表示每个15ms时刻的模态特征维度，`gru_hidden` 表示时序编码结果维度，二者不再混用。
+
 ### B1：IMU
 
 ```text
 IMU [B, 15, 6]
-→ 因果 1D CNN
-→ 单向 GRU
-→ h_imu [B, H]
+→ 逐帧 Linear(6, 32) + ReLU
+→ IMU帧特征 [B, 15, 32]
+→ 单向 GRU(input=32, hidden=64)
+→ h_imu [B, 64]
 → 小型分类头
 → 1 个方向 logit
 ```
 
-保留当前小型因果卷积和单向 GRU，不加入额外物理特征或多尺度分支。
+IMU不再使用时间CNN。Linear负责融合每一帧的六轴数值，GRU负责学习15帧的先后变化。
 
 ### B2：TPD
 
 ```text
 TPD [B, 15, 1, rows, cols]
 → 每帧共享的小型 2D CNN
-→ 帧特征 [B, 15, H]
-→ 单向 GRU
-→ h_tpd [B, H]
+→ 两次保留边缘的 MaxPool2d(2, ceil_mode=True)
+→ Flatten + Linear(..., 32) + ReLU
+→ TPD帧特征 [B, 15, 32]
+→ 单向 GRU(input=32, hidden=64)
+→ h_tpd [B, 64]
 → 小型分类头
 → 1 个方向 logit
 ```
 
-CNN直接接收有正有负的原始TPD归一化值，学习空间位置；GRU学习15帧内的变化顺序。
+CNN直接接收有正有负的原始TPD归一化值，学习空间位置；GRU学习15帧内的变化顺序。池化尺寸按配置中的TPD行列数计算，使用`ceil_mode=True`避免丢弃最右列或最下行。
 
-### B4：简单后融合
+### B4：逐帧融合
 
 ```text
-IMU → 与B1相同的编码器 → h_imu
-TPD → 与B2相同的编码器 → h_tpd
-[h_imu, h_tpd] → concatenate → 小型MLP → 1个方向logit
+IMU → 与B1相同的逐帧Linear → f_imu [B, 15, 32]
+TPD → 与B2相同的逐帧CNN    → f_tpd [B, 15, 32]
+[f_imu, f_tpd] → 逐帧 concatenate → [B, 15, 64]
+→ 单向 GRU(input=64, hidden=64)
+→ h_fused [B, 64]
+→ 小型分类头 → 1个方向logit
 ```
 
-- 两个编码器从头联合训练，不冻结任何分支。
-- 融合仅拼接两个末态向量，不加入门控、注意力、残差交互或额外 GRU。
-- B1、B2、B4的对应单模态编码器保持相同结构，便于比较。
+- IMU与TPD在每个对齐时刻先拼接，再由同一个GRU联合学习时序。
+- B4不再分别运行IMU GRU和TPD GRU，也不再做末态后融合。
+- 两个逐帧编码器从头联合训练，不冻结任何分支。
+- B1、B2、B4复用相同的逐帧模态编码器定义，便于比较。
+- 不加入门控、注意力、残差交互或第二个GRU。
 
 ### 实验矩阵
 
@@ -110,6 +127,7 @@ TPD → 与B2相同的编码器 → h_tpd
 
 - B6、ConvGRU、双专家、门控和注意力。
 - 冻结 IMU 或 TPD 分支。
+- IMU时间CNN和两个模态各自GRU后的末态融合。
 - TPD前缀还原、正负双通道和手工余迹特征。
 - 同时预测上下和左右的多任务头。
 - 复杂模型搜索；先完成六组公平对比。

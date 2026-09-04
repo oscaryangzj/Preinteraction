@@ -2,15 +2,15 @@
 
 目标：使用真实 `touch/down` 前的 IMU 与完整 TPD 网格，分别预测触摸的左右、上下方向。窗口、horizon、屏幕和传感器尺寸全部来自 `config.yaml`。
 
-当前保留两个单模态消融和一个双路后融合实验：
+当前保留两个单模态消融和一个 IMU+TPD 融合实验：
 
 | 模型 | 输入 |
 |---|---|
 | `b1_imu` | `window_frames × 6` IMU |
 | `b2_tpd` | `window_frames × 1 × tpd_rows × tpd_cols` TPD 网格 |
-| `b4_late_fusion` | IMU、TPD 各自经过 CRNN，GRU 末态拼接后输入 MLP |
+| `b4_late_fusion` | IMU、TPD 逐帧特征拼接后经过一个 GRU |
 
-IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU。没有质心、角速度积分、二维坐标回归、门控、注意力或逐帧直接拼接。
+IMU 分支为逐帧 Linear + 单向 GRU；TPD 分支为逐帧 2D-CNN + 单向 GRU；融合模型在每个对齐时刻拼接两路特征后只使用一个 GRU。没有质心、角速度积分、二维坐标回归、门控或注意力。
 
 ## 数据
 

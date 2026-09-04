@@ -54,8 +54,8 @@ def load_config(path="config.yaml"):
         if not hasattr(models, name):
             raise ConfigError(f"models.names 中的 {name} 没有对应配置")
         model = getattr(models, name)
-        if len(model.channels) != len(model.dilations):
-            raise ConfigError(f"models.{name}.channels 与 dilations 长度必须一致")
+        if model.frame_dim <= 0 or model.gru_hidden <= 0:
+            raise ConfigError(f"models.{name} 的 frame_dim、gru_hidden 必须为正数")
         if model.epochs <= 0 or model.batch_size <= 0 or model.patience <= 0:
             raise ConfigError(f"models.{name} 的 epochs、batch_size、patience 必须为正数")
     return cfg
