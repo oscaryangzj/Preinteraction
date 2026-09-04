@@ -11,7 +11,7 @@
 设一部手机在屏幕交互过程中，持续输出三类同步时间序列：
 
 - **IMU 流**：加速度计 `acc` 与陀螺仪 `gyro`，标称 ~100 Hz；
-- **TPD 流**：触摸功率检测帧（40×18 = 720 像素容性响应），~67 Hz；
+- **TPD 流**：触摸功率检测帧（网格尺寸读取 `config.yaml`），~67 Hz；
 - **Touch 流**：真实触摸事件（down/move/up），事件驱动。
 
 **预感知目标**：在时刻 $t$，仅使用截止 $t$ 的历史观测（不含任何 $t$ 之后的信息），
@@ -44,11 +44,11 @@ $$
 | $\Delta$ | 重采样步长，$\Delta=10$ ms |
 | $T$ | 窗口内时间步数，$T=W/\Delta=15$ |
 | $h$ | 预测时长 horizon，$h\in\{100,150,200\}$ ms |
-| $N_r,N_c$ | TPD 网格行/列数，$N_r=40,\ N_c=18$，$N_p=N_rN_c=720$ |
+| $N_r,N_c$ | `sensor.tpd_rows` 和 `sensor.tpd_cols`，$N_p=N_rN_c=\texttt{sensor.tpd_total}$ |
 | $S_w,S_h$ | 屏幕像素宽/高，$S_w\approx374.15,\ S_h\approx827.08$ |
 | $\mathbf{a}_k,\mathbf{g}_k$ | 第 $k$ 步 acc/gyro 三轴向量 $\in\mathbb{R}^3$ |
 | $\mathbf{x}^{\text{imu}}_k$ | IMU 第 $k$ 步 6 维观测 $=[\mathbf{a}_k;\mathbf{g}_k]\in\mathbb{R}^6$ |
-| $\mathbf{p}_k$ | TPD 第 $k$ 步 720 维帧 $\in\mathbb{R}^{720}_{\ge0}$ |
+| $\mathbf{p}_k$ | TPD 第 $k$ 步 $N_p$ 维帧 $\in\mathbb{R}^{N_p}_{\ge0}$ |
 | $\mathbf{x}^{\text{tpd}}_k$ | TPD 前兆流第 $k$ 步 3 维特征 $=[c_x,c_y,v]_k\in\mathbb{R}^3$ |
 | $\mathbf{y}_{t+h}$ | 标签：$t+h$ 处 TPD 峰值像素中心归一化坐标 $\in[0,1]^2$ |
 | $\eta$ | TPD 基线噪声地板，$\eta=30$ |
@@ -61,7 +61,7 @@ $$
 
 ### 3.1 TPD 像素 ↔ 归一化坐标
 
-TPD 平铺索引 $i\in\{0,\dots,719\}$ 按行优先排列：$i = r\cdot N_c + c$，即
+TPD 平铺索引 $i\in\{0,\dots,N_p-1\}$ 按行优先排列：$i = r\cdot N_c + c$，即
 
 $$
 r=\left\lfloor i/N_c\right\rfloor,\qquad c=i\bmod N_c,\qquad r\in[0,N_r),\ c\in[0,N_c).
@@ -109,14 +109,14 @@ $$
 
 ### 4.2 TPD 前兆流（每帧 3 维）
 
-对每个网格点 $t_k$ 取最近邻 TPD 帧 $\mathbf{p}_k\in\mathbb{R}^{720}_{\ge0}$，
+对每个网格点 $t_k$ 取最近邻 TPD 帧 $\mathbf{p}_k\in\mathbb{R}^{N_p}_{\ge0}$，
 按下式提炼 3 维前兆特征 $\mathbf{x}^{\text{tpd}}_k=[c_x,c_y,v]_k$：
 
 **(a) 减基线能量权**
 
 $$
 w_{k,i}=\max\bigl(p_{k,i}-\eta,\ 0\bigr),\qquad
-W_k=\sum_{i=0}^{719} w_{k,i}.
+W_k=\sum_{i=0}^{N_p-1} w_{k,i}.
 $$
 
 **(b) 能量加权质心**（比 argmax 对弱前兆更稳健；无信号时回落到屏幕中心）
@@ -396,14 +396,14 @@ $$
 
 ## 12. 模型局限与可扩展方向（数学视角）
 
-1. **不确定性建模**：当前回归单点 $\hat{\mathbf{y}}\in[0,1]^2$，可改为 40×18 热力图回归
+1. **不确定性建模**：当前回归单点 $\hat{\mathbf{y}}\in[0,1]^2$，可改为配置尺寸的热力图回归
    $\hat{\mathbf{P}}\in\mathbb{R}^{N_r\times N_c}$，以高斯峰参数化 $\hat P_{r,c}\propto
    \exp\!\bigl(-\tfrac{(c-c_x)^2}{2\sigma_x^2}-\tfrac{(r-c_y)^2}{2\sigma_y^2}\bigr)$，
    损失换为 KL 或 soft-L2，显式表达落点不确定性。
 2. **样本增密**：减小滑窗步长 $S$（30→10）使样本量 ~3×，配合 IMU 时序增强
    （加性高斯噪声、时间抖动 $\Delta'$-重采样）。
 3. **TPD 流增维**：每帧从 3 维（质心+峰值）扩展加入 blob 面积、二阶矩（形状）、多峰分离度，
-   或直接以低分辨率 40×18 热力图作 TPD 分支输入（空间卷积），保留更多空间结构。
+   或直接以配置尺寸的热力图作 TPD 分支输入（空间卷积），保留更多空间结构。
 4. **难度降阶**：把回归改为目标区域分类（将屏幕离散为 $G\times G$ 格，softmax 交叉熵），
    缓解单人单 session 内触点强相关、IMU 100–200 ms 前判别力有限的问题。
 

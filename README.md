@@ -20,6 +20,16 @@ IMU 分支为左填充因果 1D-CNN + 单向 GRU；TPD 分支为逐帧 2D-CNN + 
 <project.data_dir>/<subject_id>/fused_native_events.csv
 ```
 
+新采集目录可先转换为统一事件文件：
+
+```bash
+python -m scripts.fuse_native_events Dataset_Preinteraction/zijianyang --config config.yaml
+```
+
+脚本读取 `imu_continuous.csv`、`diffdata_continuous.jsonl` 和
+`collection_run_metadata.json`，保留原生时间戳与 TPD 正负差分，不执行重采样。
+TPD 尺寸统一读取 `config.yaml`；如果原始主矩阵尺寸与配置不一致，脚本会直接报错。
+
 必需列：
 
 ```text

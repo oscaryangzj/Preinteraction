@@ -55,8 +55,10 @@ def _session():
     gyro = -acc
     tpd = np.zeros((len(tpd_t), sensor.tpd_total), np.float32)
     touch_t = np.array([1000, 1300, 1600, 2200, 2800], dtype=float)
+    w, h = sensor.screen_width, sensor.screen_height
     touch_xy = np.array([
-        [100, 100], [1100, 2500], [100, 100], [1100, 2500], [100, 100],
+        [.1 * w, .1 * h], [.9 * w, .9 * h], [.1 * w, .1 * h],
+        [.9 * w, .9 * h], [.1 * w, .1 * h],
     ], np.float32)
     return Session(
         "001", "s", imu_t, acc, imu_t, gyro, tpd_t, tpd, touch_t, touch_xy
@@ -81,24 +83,30 @@ def test_causal_window_and_noise_floor():
     assert before.tpd.shape == (cfg.data.window_frames, cfg.sensor.tpd_total)
     assert np.all(before.tpd[:, 0] == 0)
     assert np.all(before.tpd[:, 1] == np.float32(cfg.sensor.tpd_noise + 0.1))
+    raw = align_window(session, 500, cfg, apply_tpd_noise=False)
+    assert np.all(raw.tpd[:, 0] == np.float32(cfg.sensor.tpd_noise))
+    assert np.all(raw.tpd[:, 1] == np.float32(cfg.sensor.tpd_noise + 0.1))
 
 
 def test_real_touch_coordinate_label():
     cfg = _cfg()
-    assert is_right_bottom_xy(1100, 2500, cfg.sensor)
-    assert not is_right_bottom_xy(100, 100, cfg.sensor)
+    w, h = cfg.sensor.screen_width, cfg.sensor.screen_height
+    assert is_right_bottom_xy(.9 * w, .9 * h, cfg.sensor)
+    assert not is_right_bottom_xy(.1 * w, .1 * h, cfg.sensor)
     assert is_right_bottom(cfg.sensor.tpd_total - 1, cfg.sensor)
     assert not is_right_bottom(0, cfg.sensor)
 
 
 def test_csv_loader(tmp_path):
     cfg = _cfg(); columns = tpd_columns(cfg.sensor)
+    target_x = .9 * cfg.sensor.screen_width
+    target_y = .9 * cfg.sensor.screen_height
     # 真实 CSV 是交错的稀疏宽表：IMU 行使用 x/y/z，TPD 行使用 tpd_*。
     rows = [
         {"event_type": "acc", "source_timestamp_ms": 0, "x": 1, "y": 2, "z": 3},
         {"event_type": "gyro", "source_timestamp_ms": 0, "x": 4, "y": 5, "z": 6},
         {"event_type": "tpd", "source_timestamp_ms": 0, **{name: 0 for name in columns}},
-        {"event_type": "touch", "source_timestamp_ms": 500, "touch_phase": "down", "touch_x": 1100, "touch_y": 2500},
+        {"event_type": "touch", "source_timestamp_ms": 500, "touch_phase": "down", "touch_x": target_x, "touch_y": target_y},
     ]
     path = tmp_path / "fused_native_events.csv"
     pd.DataFrame(rows).to_csv(path, index=False)
@@ -107,17 +115,19 @@ def test_csv_loader(tmp_path):
     np.testing.assert_array_equal(sessions[0].acc[0], [1, 2, 3])
     np.testing.assert_array_equal(sessions[0].gyro[0], [4, 5, 6])
     np.testing.assert_array_equal(sessions[0].touch_down_t, [500])
-    np.testing.assert_array_equal(sessions[0].touch_down_xy[0], [1100, 2500])
+    np.testing.assert_array_equal(sessions[0].touch_down_xy[0], [target_x, target_y])
 
 
 def test_collection_run_groups_sparse_session_ids(tmp_path):
     cfg = _cfg(); columns = tpd_columns(cfg.sensor)
+    target_x = .9 * cfg.sensor.screen_width
+    target_y = .9 * cfg.sensor.screen_height
     common = {"collection_run_id": "run-1"}
     rows = [
         {**common, "session_id": "imu-session", "event_type": "acc", "source_timestamp_ms": 0, "x": 1, "y": 2, "z": 3},
         {**common, "session_id": "imu-session", "event_type": "gyro", "source_timestamp_ms": 0, "x": 4, "y": 5, "z": 6},
         {**common, "session_id": np.nan, "event_type": "tpd", "source_timestamp_ms": 0, **{name: 0 for name in columns}},
-        {**common, "session_id": "touch-session", "event_type": "touch", "source_timestamp_ms": 500, "touch_phase": "down", "touch_x": 1100, "touch_y": 2500},
+        {**common, "session_id": "touch-session", "event_type": "touch", "source_timestamp_ms": 500, "touch_phase": "down", "touch_x": target_x, "touch_y": target_y},
     ]
     path = tmp_path / "fused_native_events.csv"
     pd.DataFrame(rows).to_csv(path, index=False)
@@ -215,6 +225,7 @@ def test_sample_browser(tmp_path):
     session = _session(); cfg = _cfg()
     session.tpd[:, 0] = 35
     session.tpd[:, 1] = 120
+    session.tpd[:, 2] = -40
     session.tpd[:, -1] = 500
     anchors = build_touch_anchors([session], cfg)
     samples = build_samples(anchors, 100, cfg)
@@ -222,10 +233,10 @@ def test_sample_browser(tmp_path):
     display = browser._display_window()
     assert display.time_ms[-1] == anchors[0].down_ms
     np.testing.assert_array_equal(display.imu[:cfg.data.window_frames], samples.imu[0])
-    np.testing.assert_array_equal(
-        display.tpd[:cfg.data.window_frames],
-        samples.tpd[0].reshape(cfg.data.window_frames, -1),
-    )
+    expected_tpd = samples.tpd[0].reshape(cfg.data.window_frames, -1).copy()
+    expected_tpd[:, 2] = -40
+    np.testing.assert_array_equal(display.tpd[:cfg.data.window_frames], expected_tpd)
+    assert display.tpd[0, 2] == -40
     browser.move_frame(1); browser.move_sample(1)
     browser.frame_index = browser._frame_count() - 1
     browser.draw()

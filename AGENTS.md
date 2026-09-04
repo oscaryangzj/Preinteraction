@@ -2,7 +2,7 @@
 
 ## 运行环境
 
-conda activate preinteraction
+conda activate Preinteraction
 
 ## 目标
 
@@ -11,9 +11,10 @@ conda activate preinteraction
 
 ## 数据
 
-- TPD 是一阶差分，目前没有原始值。
+- 产品已确认 TPD 主矩阵是 `raw - baseline`，不是相邻帧时间差分。
+- TPD 行数、列数和展平长度统一读取 `config.yaml` 的 `sensor` 配置，不在代码或文档中写死。
 - 默认保留 TPD 的正负、大小、空间位置和先后顺序；没有明确实验时不加噪声阈值。
-- 所有输入必须严格早于 `touch_down` 和预测截止时间。
+- 所有输入必须早于 `touch_down`，且原始来源时间不得晚于预测截止时间。
 - 解释融合结果前，先确认 IMU、TPD 和触摸时间戳正确对齐。
 - 归一化参数只用 train 计算，再用于 val 和 test。
 

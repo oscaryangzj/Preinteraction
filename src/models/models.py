@@ -35,7 +35,7 @@ class ImuEncoder(nn.Module):
 
 
 class TpdEncoder(nn.Module):
-    """逐帧提取 40x18 空间特征，再用单向 GRU 编码时间变化。"""
+    """逐帧提取配置所定义网格的空间特征，再用单向 GRU 编码时间变化。"""
     def __init__(self, cfg):
         super().__init__()
         self.cnn = nn.Sequential(

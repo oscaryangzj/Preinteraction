@@ -4,11 +4,11 @@ project:
   output_dir: output
 
 sensor:
-  screen_width: 1216
-  screen_height: 2688
-  tpd_rows: 40
-  tpd_cols: 18
-  tpd_total: 720
+  screen_width: 1320
+  screen_height: 2120
+  tpd_rows: 34
+  tpd_cols: 21
+  tpd_total: 714
   tpd_noise: 30
   target_row: 0.25
   target_col: 0.40

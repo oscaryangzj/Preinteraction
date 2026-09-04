@@ -7,7 +7,7 @@ os.environ.setdefault("MPLCONFIGDIR", "/tmp/preinteraction-matplotlib")
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.patches import Rectangle
 from matplotlib.widgets import Button
 
@@ -17,11 +17,23 @@ from src.dataset import build_samples, build_touch_anchors
 from src.imu_utils import align_times
 
 TPD_CMAP = LinearSegmentedColormap.from_list(
-    "tpd-white-red",
-    ("#ffffff", "#fff5f0", "#fee0d2", "#fcbba1", "#fc9272", "#fb6a4a", "#ef3b2c", "#99000d"),
+    "tpd-blue-yellow",
+    ("#1455a0", "#2d8fc2", "#72c6c6", "#d9df67", "#ffe52b"),
     N=256,
-).with_extremes(bad="white", over="#99000d")
+).with_extremes(bad="#1455a0", over="#ffe52b")
 TPD_COLOR_MAX = 150.0
+
+
+def tpd_geometry(sensor):
+    """返回以屏幕像素为坐标的 TPD 网格边界和单元中心。"""
+    x_edges = np.linspace(0, sensor.screen_width, sensor.tpd_cols + 1)
+    y_edges = np.linspace(0, sensor.screen_height, sensor.tpd_rows + 1)
+    return (
+        x_edges,
+        y_edges,
+        (x_edges[:-1] + x_edges[1:]) / 2,
+        (y_edges[:-1] + y_edges[1:]) / 2,
+    )
 
 
 class SampleBrowser:
@@ -98,7 +110,7 @@ class SampleBrowser:
         lookahead = np.arange(endpoint_ms + step, anchor.down_ms, step)
         lookahead = lookahead[lookahead < anchor.down_ms - 1e-6]
         grid = np.r_[input_grid, lookahead, anchor.down_ms]
-        window = align_times(anchor.session, grid, self.cfg)
+        window = align_times(anchor.session, grid, self.cfg, apply_tpd_noise=False)
         if window is None:
             raise ValueError(f"无法把可视化序列延伸到 touch-down: {anchor.touch_id}")
         self._display_cache[self.sample_index] = window
@@ -124,33 +136,52 @@ class SampleBrowser:
 
         self.tpd_ax.clear()
         frame = tpd[self.frame_index].reshape(sensor.tpd_rows, sensor.tpd_cols)
-        visible_frame = np.ma.masked_less_equal(frame, 0)
-        self.tpd_ax.set_facecolor("white")
+        x_edges, y_edges, x_centers, y_centers = tpd_geometry(sensor)
         self.tpd_ax.imshow(
-            visible_frame, cmap=TPD_CMAP, origin="upper",
-            vmin=0, vmax=TPD_COLOR_MAX, aspect="auto",
+            frame, cmap=TPD_CMAP, origin="upper",
+            vmin=-TPD_COLOR_MAX, vmax=TPD_COLOR_MAX,
+            interpolation="nearest", aspect="equal",
+            extent=(x_edges[0], x_edges[-1], y_edges[-1], y_edges[0]),
         )
-        left = sensor.tpd_cols * (1 - sensor.target_col) - .5
-        top = sensor.tpd_rows * (1 - sensor.target_row) - .5
+        norm = Normalize(-TPD_COLOR_MAX, TPD_COLOR_MAX)
+        for row in range(sensor.tpd_rows):
+            for col in range(sensor.tpd_cols):
+                value = float(frame[row, col])
+                red, green, blue, _ = TPD_CMAP(norm(value))
+                luminance = .299 * red + .587 * green + .114 * blue
+                self.tpd_ax.text(
+                    x_centers[col], y_centers[row], f"{value:.0f}",
+                    ha="center", va="center", fontsize=6,
+                    color="black" if luminance > .58 else "white",
+                )
+        self.tpd_ax.set_xticks(x_centers)
+        self.tpd_ax.set_xticklabels(np.arange(sensor.tpd_cols))
+        self.tpd_ax.set_yticks(y_centers)
+        self.tpd_ax.set_yticklabels(np.arange(sensor.tpd_rows))
+        self.tpd_ax.set_xticks(x_edges, minor=True)
+        self.tpd_ax.set_yticks(y_edges, minor=True)
+        self.tpd_ax.grid(which="minor", color="#17345c", linewidth=.35, alpha=.8)
+        self.tpd_ax.tick_params(which="minor", bottom=False, left=False)
+        left = sensor.screen_width * (1 - sensor.target_col)
+        top = sensor.screen_height * (1 - sensor.target_row)
         self.tpd_ax.add_patch(Rectangle(
-            (left, top), sensor.tpd_cols * sensor.target_col, sensor.tpd_rows * sensor.target_row,
+            (left, top), sensor.screen_width * sensor.target_col,
+            sensor.screen_height * sensor.target_row,
             fill=False, edgecolor="cyan", linewidth=2,
         ))
         if is_touch_frame:
-            touch_col = anchor.touch_x / sensor.screen_width * sensor.tpd_cols - .5
-            touch_row = anchor.touch_y / sensor.screen_height * sensor.tpd_rows - .5
             self.tpd_ax.scatter(
-                touch_col, touch_row, marker="x", s=130, linewidths=4,
+                anchor.touch_x, anchor.touch_y, marker="x", s=130, linewidths=4,
                 color="tab:blue", label="true touch", zorder=4,
             )
             self.tpd_ax.scatter(
-                touch_col, touch_row, marker="x", s=90, linewidths=2,
+                anchor.touch_x, anchor.touch_y, marker="x", s=90, linewidths=2,
                 color="white", zorder=5,
             )
             self.tpd_ax.legend(loc="upper left")
         self.tpd_ax.set(
             title=f"TPD frame {self.frame_index + 1}/{len(relative_ms)} | {frame_role}\n"
-                  f"time to touch-down = {relative_ms[self.frame_index]:.1f} ms",
+                  f"time to touch-down = {relative_ms[self.frame_index]:.1f} ms | signed raw",
             xlabel="TPD column", ylabel="TPD row",
         )
 
