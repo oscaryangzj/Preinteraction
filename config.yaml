@@ -15,7 +15,8 @@ sensor:
 data:
   csv_name: fused_native_events.csv
   # subjects: ["001", "002", "003"]
-  subjects: ["bottom_ld_session_01_yzj", "bottom_lu_session_01_yzj", "bottom_rd_session_01_yzj", "bottom_ru_session_01_yzj"]
+  # subjects: ["bottom_ld_session_01_yzj", "bottom_lu_session_01_yzj", "bottom_rd_session_01_yzj", "bottom_ru_session_01_yzj"]
+  subjects: ["wrap_ld_session_01_yzj", "wrap_lu_session_01_yzj", "wrap_rd_session_01_yzj", "wrap_ru_session_01_yzj", "bottom_ld_session_01_yzj", "bottom_lu_session_01_yzj", "bottom_rd_session_01_yzj", "bottom_ru_session_01_yzj"]
   sample_interval_ms: 15
   window_frames: 15
   horizons_ms: [100, 150, 200]
